@@ -1,5 +1,6 @@
 node_modules/
 dist/
+/dist-v*/
 .tools/
 qa/
 electron-start.log

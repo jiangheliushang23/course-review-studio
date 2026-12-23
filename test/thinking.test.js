@@ -64,7 +64,7 @@ test('DeepSeek model discovery keeps the separate thinking switch and server lev
   assert.deepEqual(parameters(options('new-model',profile),'low'),{thinking:{type:'enabled'},reasoning_effort:'low'});
   assert.deepEqual(options('deepseek-v4-pro',{...profile,thinkingFormat:'deepseek'}).levels,pro.levels);
 });
-test('defaults leave requests unchanged and an unsupported effort is not retried',async t=>{
+test('reasoning defaults stay unchanged, streaming is enabled by default, and unsupported effort is not retried',async t=>{
   const calls=[];
   t.mock.method(global,'fetch',async(_,opts)=>{
     const body=JSON.parse(opts.body);
@@ -74,7 +74,7 @@ test('defaults leave requests unchanged and an unsupported effort is not retried
   });
   const args={...sample,model:'gpt-5.4',messages:[],thinking:options('gpt-5.4')};
   await chatCompletion(args);
-  assert.deepEqual(calls[0],{model:'gpt-5.4',messages:[],stream:false});
+  assert.deepEqual(calls[0],{model:'gpt-5.4',messages:[],stream:true});
   await assert.rejects(chatCompletion({...args,effort:'high'}),/服务默认/);
   assert.equal(calls.length,2);
 });

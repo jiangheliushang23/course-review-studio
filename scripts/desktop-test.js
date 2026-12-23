@@ -29,10 +29,10 @@ const server=http.createServer(async(req,res)=>{
   if(!['/v1/chat/completions','/second/chat/completions'].includes(req.url)){res.statusCode=404;return reply({});}
   let raw='';
   for await(const chunk of req)raw+=chunk;
-  const {model,messages,reasoning_effort,thinking}=JSON.parse(raw);
+  const {model,messages,reasoning_effort,thinking,stream}=JSON.parse(raw);
   const body=messages[1].content;
   const text=Array.isArray(body)?body[0].text:body;
-  requests.push({model,text,thinking,effort:reasoning_effort,images:Array.isArray(body)?body.length-1:0,url:req.url});
+  requests.push({model,text,thinking,effort:reasoning_effort,stream,images:Array.isArray(body)?body.length-1:0,url:req.url});
   const id='t001';
   const name='信道容量';
   const topic={name,masteryTarget:'根据带宽与信噪比计算容量'};
@@ -56,7 +56,16 @@ const server=http.createServer(async(req,res)=>{
   }else{
     result={routes:{t001:{read:'先看带宽定义',basic:'作业一.1',integrated:'真题一.1',selfCheck:'信噪比采用什么单位？',answer:'代入 $C=B\\log_2(1+S/N)$，检查带宽单位。',pitfall:'先把 dB 转为线性值。',reason:'需要综合运用多个条件。'}}};
   }
-  reply({choices:[{message:{content:JSON.stringify(result)}}],usage:{total_tokens:50}});
+  const completion={choices:[{message:{content:JSON.stringify(result)}}],usage:{total_tokens:50}};
+  if(stream){
+    res.setHeader('Content-Type','text/event-stream');
+    const content=completion.choices[0].message.content;
+    const split=Math.ceil(content.length/2);
+    res.write('data: '+JSON.stringify({choices:[{delta:{role:'assistant'}}]})+'\n\n');
+    res.write('data: '+JSON.stringify({choices:[{delta:{content:content.slice(0,split)}}]})+'\n\n');
+    res.write('data: '+JSON.stringify({choices:[{delta:{content:content.slice(split)},finish_reason:'stop'}],usage:completion.usage})+'\n\n');
+    res.end('data: [DONE]\n\n');
+  }else reply(completion);
 });
 const launch=async()=>{
   const exe=process.argv[2];
@@ -67,7 +76,9 @@ const launch=async()=>{
   win.setDefaultTimeout(8000);
   win.on('pageerror',e=>console.error(e.message));
   await win.waitForSelector('body[data-ready=true]').catch(async(e)=>{console.error(await win.locator('body').innerText());throw e;});
-  assert.equal((await win.evaluate(()=>window.courseReview.appInfo())).userData,data);
+  const appInfo=await win.evaluate(()=>window.courseReview.appInfo());
+  assert.equal(appInfo.userData,data);
+  assert.equal(appInfo.version,require('../package.json').version);
   return {app,win};
 };
 
@@ -100,7 +111,9 @@ async function main(){
     await win.click('#fetchModelsBtn');
     await win.waitForSelector('#defaultModel option:nth-child(4)',{state:'attached'});
     await win.click('#newProfileBtn');
+    assert(await win.isChecked('#streamEnabled'));
     await profile('第二服务','/second');
+    await win.uncheck('#streamEnabled');
     await win.selectOption('#thinkingFormat','effort');
     await win.fill('#manualModel','plan-custom');
     await win.click('#addModelBtn');
@@ -128,7 +141,9 @@ async function main(){
     await app.evaluate(({dialog},dir)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[dir]});},materialDir);
     await win.click('#pickFolderBtn');
     await win.waitForSelector('.item');
+    await win.selectOption('#profileSelect',{label:'模拟服务'});
     await win.screenshot({path:path.join(qa,'thinking.png'),scale:'css'});
+    await win.selectOption('#profileSelect',{label:'第二服务'});
     await win.click('#runAllBtn');
     await win.waitForFunction(()=>!document.querySelector('#openOutputBtn').disabled || document.querySelector('#summary').classList.contains('error'),null,{timeout:25000});
     console.log(await win.innerText('#log'));
@@ -144,6 +159,8 @@ async function main(){
     assert(requests.filter(r=>r.model==='gpt-5.4').every(r=>r.effort==='low'&&!r.thinking));
     assert(requests.filter(r=>r.model==='deepseek-v4-pro').every(r=>r.effort==='max'&&r.thinking?.type==='enabled'));
     assert(requests.filter(r=>r.model==='plan-custom').every(r=>r.effort==='high'));
+    assert(requests.filter(r=>r.url==='/v1/chat/completions').every(r=>r.stream===true));
+    assert(requests.filter(r=>r.url==='/second/chat/completions').every(r=>r.stream===false));
     assert.equal(result.stages.crosswalk.model.effort,'max');
     assert.equal(result.modelSelections.defaultEffort,'medium');
     assert(!JSON.stringify(result).includes(secret));
@@ -153,6 +170,7 @@ async function main(){
     ({app,win}=await launch());
     assert.match(await win.inputValue('#defaultModel'),/gpt-5.4/);
     assert.match(await win.inputValue('[data-stage=practice]'),/plan-custom/);
+    assert.equal(await win.isChecked('#streamEnabled'),false);
     await app.evaluate(({dialog},dir)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[dir]});},output);
     assert.equal(await win.inputValue('#defaultEffort'),'medium');
     assert.equal(await win.inputValue('[data-effort=inventory]'),'low');

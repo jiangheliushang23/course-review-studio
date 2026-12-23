@@ -74,35 +74,89 @@ async function listModels(options) {
   return (await modelCatalog(options)).models;
 }
 
-async function chatCompletion({ baseUrl, apiKey, model, messages, temperature, maxTokens, signal, thinking, effort='default' }) {
+function messageText(content) {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) return content.map(part => typeof part === 'string' ? part : (part?.text || '')).join('\n');
+  return JSON.stringify(content || '');
+}
+
+function completionResult(body) {
+  if (body.choices?.[0]?.finish_reason === 'length') throw new Error('模型输出达到长度限制，请选择支持更长输出的模型。');
+  const message = body.choices?.[0]?.message;
+  if (!message) throw new Error('模型服务没有返回可用的 message。');
+  return {text:messageText(message.content),usage:body.usage||null,raw:body};
+}
+
+async function parseStream(response) {
+  if (!response.body?.getReader) throw new Error('模型服务未返回可读取的流式响应。');
+  const reader=response.body.getReader();
+  const decoder=new TextDecoder();
+  let buffer='', dataLines=[], text='', usage=null, finishReason=null, done=false;
+  function dispatch() {
+    if (!dataLines.length) return;
+    const raw=dataLines.join('\n');
+    dataLines=[];
+    if(raw==='[DONE]'){done=true;return;}
+    let chunk;
+    try{chunk=JSON.parse(raw);}catch{throw new Error('模型服务返回了无法解析的流式数据。');}
+    if(chunk.error) throw new Error('模型服务流式错误 · '+String(chunk.error.message||chunk.error));
+    if(chunk.usage) usage=chunk.usage;
+    for(const choice of chunk.choices||[]){
+      if(choice.finish_reason) finishReason=choice.finish_reason;
+      if(choice.delta?.content!=null)text+=messageText(choice.delta.content);
+    }
+  }
+  function line(raw) {
+    const value=raw.endsWith('\r')?raw.slice(0,-1):raw;
+    if(!value){dispatch();return;}
+    if(value.startsWith(':'))return;
+    if(value.startsWith('data:'))dataLines.push(value.slice(5).replace(/^ /,''));
+  }
+  try{
+    while(!done){
+      const {value,done:ended}=await reader.read();
+      if(ended)break;
+      buffer+=decoder.decode(value,{stream:true});
+      let newline;
+      while((newline=buffer.indexOf('\n'))>=0){
+        const current=buffer.slice(0,newline);buffer=buffer.slice(newline+1);line(current);
+        if(done)break;
+      }
+    }
+    if(!done){
+      buffer+=decoder.decode();
+      if(buffer)line(buffer);
+      dispatch();
+    }
+  }finally{
+    if(done) await reader.cancel().catch(()=>{});
+    reader.releaseLock();
+  }
+  if(finishReason==='length') throw new Error('模型输出达到长度限制，请选择支持更长输出的模型。');
+  if(!text) throw new Error('模型服务没有返回可用的流式内容。');
+  return {text,usage,raw:null};
+}
+
+async function chatCompletion({ baseUrl, apiKey, model, messages, temperature, maxTokens, signal, thinking, effort='default', stream=true }) {
   if (!baseUrl) throw new Error('请填写 Base URL。');
   if (!model) throw new Error('请先选择模型。');
   const response = await fetch(completionsUrl(baseUrl), {
     method: 'POST',
-    headers: authHeaders(apiKey), redirect: 'error',
+    headers: {...authHeaders(apiKey),Accept:stream?'text/event-stream':'application/json'}, redirect: 'error',
     body: JSON.stringify({
       model,
       messages,
       ...parameters(thinking,effort),
       temperature,
       max_tokens: maxTokens,
-      stream: false,
+      stream: stream === true,
     }),
     signal: AbortSignal.any([AbortSignal.timeout(['high','xhigh','max'].includes(effort)?600000:180000), ...(signal ? [signal] : [])]),
   });
+  if(stream && response.ok && response.headers.get('content-type')?.toLowerCase().includes('text/event-stream'))
+    return parseStream(response);
   const body = await parseResponse(response,effort);
-  if (body.choices?.[0]?.finish_reason === 'length') throw new Error('模型输出达到长度限制，请选择支持更长输出的模型。');
-  const message = body.choices?.[0]?.message;
-  if (!message) throw new Error('模型服务没有返回可用的 message。');
-  return {
-    text: typeof message.content === 'string'
-      ? message.content
-      : (Array.isArray(message.content)
-        ? message.content.map((part) => typeof part === 'string' ? part : (part?.text || '')).join('\n')
-        : JSON.stringify(message.content || '')),
-    usage: body.usage || null,
-    raw: body,
-  };
+  return completionResult(body);
 }
 
 function extractJson(text) {
@@ -128,4 +182,5 @@ module.exports = {
   listModels,
   modelCatalog,
   normalizeBaseUrl,
+  parseStream,
 };

@@ -21,6 +21,9 @@ main{display:grid;grid-template-rows:minmax(0,1fr) auto;min-height:0;min-width:0
 section{margin-top:19px}
 label{font-size:13px;font-weight:500;display:grid;gap:5px;min-width:0}
 aside label,aside select{margin-top:9px}
+aside label.check-option{display:flex;align-items:center;gap:8px;margin-top:12px}
+.check-option input{width:16px;height:16px;margin:0;accent-color:var(--teal)}
+.check-option span{font-size:13px}
 aside label.inline-label{display:grid;grid-template-columns:64px minmax(0,1fr);align-items:center}
 aside .inline-label select{margin:0}
 input,select,button{border:1px solid #d1d8dd;min-width:0;height:34px;background:white;color:var(--ink);border-radius:6px;font:400 13px "Segoe UI","Microsoft YaHei",sans-serif;padding:0 10px}

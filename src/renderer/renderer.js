@@ -83,6 +83,7 @@ function renderProfile(){
   $('#profileName').value=profile?.name||'';
   $('#baseUrl').value=profile?.baseUrl||'';
   $('#thinkingFormat').value=profile?.thinkingFormat||'auto';
+  $('#streamEnabled').checked=profile?.stream!==false;
   $('#apiKey').value=$('#manualModel').value='';
   $('#apiKey').placeholder=profile?.hasApiKey?'已加密保存，留空保留':'本地服务可留空';
   $('#profileHint').textContent=profile?'当前服务有 '+profile.models.length+' 个模型':'尚未保存服务';
@@ -91,7 +92,7 @@ function renderProfile(){
 }
 async function save(manualId=''){
   const input={id:current()?.id,name:$('#profileName').value,baseUrl:$('#baseUrl').value,apiKey:$('#apiKey').value.trim(),manualId};
-  const result=await api.saveProfile({...input,thinkingFormat:$('#thinkingFormat').value});
+  const result=await api.saveProfile({...input,thinkingFormat:$('#thinkingFormat').value,stream:$('#streamEnabled').checked});
   state.profiles=result.profiles;
   state.profileId=result.profile.id;
   if(manualId) setDefault({profileId:state.profileId,model:manualId});
