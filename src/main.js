@@ -5,6 +5,7 @@ const profiles = require('./core/profiles');
 const { modelCatalog } = require('./core/llm');
 const { labels, formats, budgets } = require('./core/thinking');
 const { STAGES, loadState, runAll, runStage } = require('./core/pipeline');
+const { summarizeCheckpoints } = require('./core/checkpoints');
 
 let mainWindow;
 let task;
@@ -13,7 +14,7 @@ function projectInfo(outputDir) {
   if (!state || state.version!==2) return null;
   const {sourcePaths, categories, courseName, stages, modelSelections, outputPath}=state;
   const counts = { questions:state.questions.length, topics:state.topics.length, notes:state.notes.length };
-  return {sourcePaths, categories, courseName, stages, modelSelections, counts, outputDir,
+  return {sourcePaths, categories, courseName, stages, modelSelections, checkpoints:summarizeCheckpoints(state.checkpoints), counts, outputDir,
     outputPath:outputPath && path.dirname(outputPath)===outputDir && fs.existsSync(outputPath)?outputPath:''};
 }
 async function run(event,input,all) {

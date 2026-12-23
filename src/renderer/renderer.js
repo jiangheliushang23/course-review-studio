@@ -2,7 +2,7 @@
 const api=window.courseReview;
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const modelKey='review-models';
-const state={profiles:[],sources:[],categories:{},stageSelections:{},defaultSelection:null,profileId:'',stages:[],done:{},mode:'all',running:false,outputPath:''};
+const state={profiles:[],sources:[],categories:{},stageSelections:{},defaultSelection:null,profileId:'',stages:[],done:{},checkpoints:{},mode:'all',running:false,outputPath:''};
 state.defaultEffort='default';
 state.stageEfforts={};
 const current=()=>state.profiles.find(p=>p.id===state.profileId);
@@ -165,12 +165,18 @@ function refresh(){
   state.stages.forEach((s,i)=>{
     const status=$('#status-'+s.id);
     const done=state.done[s.id];
-    status.className='status'+(done?' success':'');
-    status.textContent=done?'已完成':'未运行';
-    status.title=done?new Date(done.completedAt).toLocaleString()+(done.model?' '+done.model.model+' · '+state.thinking.labels[done.model.effort||'default']:''):'';
+    const checkpoint=state.checkpoints[s.id];
+    const pending=checkpoint?.pending;
+    const hasCheckpoint=!done&&checkpoint;
+    status.className='status'+(done?' success':pending?' warning':'');
+    status.textContent=done?'已完成':pending?'结果未知 · '+checkpoint.completed+'/'+checkpoint.total:
+      hasCheckpoint?'断点 '+checkpoint.completed+'/'+checkpoint.total:'未运行';
+    status.title=done?new Date(done.completedAt).toLocaleString()+(done.model?' '+done.model.model+' · '+state.thinking.labels[done.model.effort||'default']:''):
+      pending?'上次请求可能已经计费。重试可能再次计费。'+(pending.label?' · '+pending.label:''):
+      hasCheckpoint?'已成功保存的请求会跳过并继续。':'';
     const btn=$('.stage-run[data-id="'+s.id+'"]');
     btn.disabled=state.running || (i>0&&!state.done[state.stages[i-1].id]);
-    btn.innerHTML=done?'<i data-icon="refresh-cw"></i>重跑':'<i data-icon="play"></i>运行';
+    btn.innerHTML=done?'<i data-icon="refresh-cw"></i>重跑':hasCheckpoint?'<i data-icon="refresh-cw"></i>续跑':'<i data-icon="play"></i>运行';
   });
   $('#openOutputBtn').disabled=state.running||!state.outputPath;
   $('#runAllBtn span').textContent=state.running?'处理中':state.mode==='all'?'一键生成':state.done.html?'重新开始':'下一阶段';
@@ -186,6 +192,7 @@ function busy(running,stop=false){
 }
 function applyProject(p){
   state.done=p?.stages||{};
+  state.checkpoints=p?.checkpoints||{};
   state.outputPath=p?.outputPath||'';
   refresh();
 }
@@ -246,23 +253,27 @@ function mode(value){
 
 async function generate(stageId){
   if(!state.sources.length)throw new Error('请添加课程资料。');
-  const needed=state.stages.filter(s=>s.usesModel&&(!stageId||s.id===stageId));
+  const input={sourcePaths:state.sources,categories:state.categories,courseName:$('#courseName').value.trim(),
+    defaultEffort:state.defaultEffort,stageEfforts:state.stageEfforts,
+    outputDir:$('#outputDir').value,defaultSelection:state.defaultSelection,stageSelections:state.stageSelections,stageId};
+  const previous=await api.loadState(input.outputDir);
+  const sameSources=previous&&JSON.stringify(previous.sourcePaths)===JSON.stringify(input.sourcePaths)&&
+    state.sources.every(s=>(input.categories[s]||'auto')===(previous.categories?.[s]||'auto'));
+  if((!stageId||stageId==='inventory')&&previous&&(!sameSources||previous.courseName!==input.courseName)){
+    if(!confirm('所选目录已有“'+previous.courseName+'”的项目数据。替换阶段记录并保留原 HTML？'))return;
+    input.replaceProject=true;
+  }
+  const stageIndex=stageId?state.stages.findIndex(s=>s.id===stageId):
+    sameSources?state.stages.findIndex(s=>!previous.stages?.[s.id]):-1;
+  const startIndex=stageId?stageIndex:stageIndex<0?0:stageIndex;
+  const needed=state.stages.slice(startIndex).filter(s=>s.usesModel&&(!stageId||s.id===stageId));
   for(const s of needed){
     const pick=state.stageSelections[s.id]||state.defaultSelection;
     if(!pick||!state.profiles.some(p=>p.id===pick.profileId&&p.models.includes(pick.model)))throw new Error('请为“'+s.name+'”选择可用模型。');
   }
-  const input={sourcePaths:state.sources,categories:state.categories,courseName:$('#courseName').value.trim(),
-    defaultEffort:state.defaultEffort,stageEfforts:state.stageEfforts,
-    outputDir:$('#outputDir').value,defaultSelection:state.defaultSelection,stageSelections:state.stageSelections,stageId};
-  if(!stageId || stageId==='inventory'){
-    const previous=await api.loadState(input.outputDir);
-    if(previous && (JSON.stringify(previous.sourcePaths)!==JSON.stringify(input.sourcePaths) ||
-        state.sources.some(s=>(input.categories[s]||'auto')!==(previous.categories?.[s]||'auto'))||
-        previous.courseName!==input.courseName)){
-      if(!confirm('所选目录已有“'+previous.courseName+'”的项目数据。替换阶段记录并保留原 HTML？'))return;
-      input.replaceProject=true;
-    }
-  }
+  const resumeStage=stageId||(!sameSources||stageIndex<0?'inventory':state.stages[stageIndex]?.id||'inventory');
+  const pending=!previous?.stages?.[resumeStage]?previous?.checkpoints?.[resumeStage]?.pending:null;
+  if(pending&&!confirm('“'+(pending.label||'上次模型请求')+'”的结果没有确认保存，上次请求可能已经计费。继续会重试该请求，可能再次计费。是否继续？'))return;
   busy(true,true);
   try{
     const result=stageId?await api.runStage(input):await api.runAll(input);
@@ -288,6 +299,8 @@ async function init(){
   api.onProgress(p=>{
     if(p.type==='stage-start')$('#status-'+p.stage).textContent='运行中';
     if(p.type==='stage-done')$('#status-'+p.stage).textContent='已完成';
+    if(p.type==='checkpoint-pending')$('#status-'+p.stage).textContent='请求中 · '+p.completed+'/'+p.total;
+    if(p.type==='checkpoint')$('#status-'+p.stage).textContent='断点 '+p.completed+'/'+p.total;
     if(p.type==='extract')log('提取 '+p.current+' / '+p.total+' · '+p.name);
     if(p.message)log(p.message,p.type==='warning'?'error':'');
   });

@@ -15,6 +15,9 @@ fs.mkdirSync(qa,{recursive:true});
 fs.mkdirSync(materialDir,{recursive:true});
 const secret=randomUUID();
 const requests=[];
+let inventoryModelRequests=0;
+let failSecondInventoryRequest=true;
+let failedInventoryText='';
 const exam='求带宽为 3 kHz 的信道容量';
 const homework='计算理想信道可传输速率';
 const mapping='香农公式给出了信道容量上界';
@@ -33,6 +36,15 @@ const server=http.createServer(async(req,res)=>{
   const body=messages[1].content;
   const text=Array.isArray(body)?body[0].text:body;
   requests.push({model,text,thinking,effort:reasoning_effort,stream,images:Array.isArray(body)?body.length-1:0,url:req.url});
+  if(model==='gpt-5.4'&&!Array.isArray(body)){
+    inventoryModelRequests++;
+    if(failSecondInventoryRequest&&inventoryModelRequests===2){
+      failSecondInventoryRequest=false;
+      failedInventoryText=text;
+      res.statusCode=524;
+      return reply({error:{message:'simulated upstream timeout'}});
+    }
+  }
   const id='t001';
   const name='信道容量';
   const topic={name,masteryTarget:'根据带宽与信噪比计算容量'};
@@ -75,11 +87,21 @@ const launch=async()=>{
   const win=await app.firstWindow({timeout:12000});
   win.setDefaultTimeout(8000);
   win.on('pageerror',e=>console.error(e.message));
-  await win.waitForSelector('body[data-ready=true]').catch(async(e)=>{console.error(await win.locator('body').innerText());throw e;});
+  win.on('console',message=>{if(message.type()==='error')console.error('renderer:',message.text());});
+  await win.waitForSelector('body[data-ready=true]').catch(async(e)=>{
+    console.error('renderer document:',await win.evaluate(()=>document.documentElement?.outerHTML||'no document').catch(error=>'unavailable: '+error.message));
+    throw e;
+  });
   const appInfo=await win.evaluate(()=>window.courseReview.appInfo());
   assert.equal(appInfo.userData,data);
   assert.equal(appInfo.version,require('../package.json').version);
   return {app,win};
+};
+const closeAndWait=async app=>{
+  const processHandle=app.process();
+  const exit=processHandle.exitCode!==null?Promise.resolve():new Promise(resolve=>processHandle.once('exit',resolve));
+  await app.close();
+  await Promise.race([exit,new Promise((_,reject)=>setTimeout(()=>reject(new Error('Electron 进程未在 5 秒内退出，避免复用仍占用的测试用户目录。')),5000))]);
 };
 
 async function main(){
@@ -145,12 +167,51 @@ async function main(){
     await win.screenshot({path:path.join(qa,'thinking.png'),scale:'css'});
     await win.selectOption('#profileSelect',{label:'第二服务'});
     await win.click('#runAllBtn');
-    await win.waitForFunction(()=>!document.querySelector('#openOutputBtn').disabled || document.querySelector('#summary').classList.contains('error'),null,{timeout:25000});
+    await win.waitForFunction(()=>document.querySelector('#summary').classList.contains('error'),null,{timeout:25000});
     console.log(await win.innerText('#log'));
-    assert(await win.isEnabled('#openOutputBtn'));
     const project=()=>JSON.parse(fs.readFileSync(path.join(output,'.course-review-studio.json')));
+    const interrupted=project();
+    const inventoryCheckpoint=interrupted.checkpoints.inventory;
+    assert(inventoryCheckpoint);
+    assert.equal(Object.keys(inventoryCheckpoint.completed).length,2);
+    assert.equal(inventoryCheckpoint.total,4);
+    assert.match(inventoryCheckpoint.pending.failure,/结果未知/);
+    assert.equal(interrupted.stages.inventory,undefined);
+    assert.equal(interrupted.usage.filter(item=>item.stage==='inventory').length,2);
+    assert.equal(requests.filter(r=>r.model==='gpt-5.4'&&!r.images).length,2);
+    const firstInventoryText=requests.find(r=>r.model==='gpt-5.4'&&!r.images).text;
+    assert.notEqual(firstInventoryText,failedInventoryText);
+    assert(!JSON.stringify(interrupted).includes(secret));
+    await closeAndWait(app);
+    ({app,win}=await launch());
+    assert.match(await win.inputValue('#defaultModel'),/gpt-5.4/);
+    assert.match(await win.inputValue('[data-stage=practice]'),/plan-custom/);
+    await app.evaluate(({dialog},dir)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[dir]});},output);
+    await win.click('#restoreBtn');
+    await win.waitForFunction(()=>document.querySelector('#status-inventory').textContent.includes('结果未知'));
+    assert.match(await win.locator('[data-id=inventory]').textContent(),/续跑/);
+    let warningText='';
+    const confirmation=new Promise((resolve,reject)=>win.once('dialog',async dialog=>{
+      try{
+        warningText=dialog.message();
+        assert.match(warningText,/可能再次计费/);
+        await dialog.accept();
+        resolve();
+      }catch(error){reject(error);}
+    }));
+    await win.click('.mode-button[data-mode=all]');
+    await win.click('#runAllBtn');
+    await confirmation;
+    await win.waitForSelector('#openOutputBtn:enabled',{timeout:25000});
+    assert.equal(await win.locator('#status-inventory').textContent(),'已完成');
+    assert.equal(await win.locator('#status-crosswalk').textContent(),'已完成');
+    assert.equal(await win.locator('#status-practice').textContent(),'已完成');
+    assert.equal(requests.filter(r=>r.model==='gpt-5.4'&&!r.images&&r.text===firstInventoryText).length,1);
+    assert.equal(requests.filter(r=>r.model==='gpt-5.4'&&!r.images&&r.text===failedInventoryText).length,2);
     const result=project();
     assert.equal(result.questions.length,3);
+    assert.deepEqual(result.checkpoints,{});
+    assert.equal(result.usage.filter(item=>item.stage==='inventory').length,4);
     assert.deepEqual(result.topics[0].coverage,{exam:2,homework:1,papers:2});
     assert(requests.some(r=>r.model==='gpt-5.4'&&r.images));
     assert(requests.some(r=>r.model==='deepseek-v4-pro'&&r.text.includes(vision)));
@@ -166,7 +227,7 @@ async function main(){
     assert(!JSON.stringify(result).includes(secret));
     assert(!fs.readFileSync(result.outputPath,'utf8').includes(secret));
     await win.screenshot({path:path.join(qa,'complete.png')});
-    await app.close();
+    await closeAndWait(app);
     ({app,win}=await launch());
     assert.match(await win.inputValue('#defaultModel'),/gpt-5.4/);
     assert.match(await win.inputValue('[data-stage=practice]'),/plan-custom/);
@@ -214,7 +275,11 @@ async function main(){
       await page.close();
     }
     console.log('Desktop smoke passed',requests.length,'local model requests');
-  }catch(e){if(win&&!win.isClosed())console.error(await win.innerText('body'));throw e;}
+  }catch(e){
+    console.error('desktop test failure:',e);
+    if(win&&!win.isClosed())console.error('renderer document:',await win.evaluate(()=>document.documentElement?.outerHTML||'no document').catch(error=>'unavailable: '+error.message));
+    throw e;
+  }
   finally{await browser?.close();await app.close().catch(()=>{});}
 }
 main().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>{
