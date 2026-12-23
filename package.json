@@ -1,0 +1,65 @@
+{
+  "name": "course-review-studio",
+  "productName": "课程复习 Studio",
+  "author": "Course Review Studio",
+  "version": "0.2.0",
+  "description": "Local Windows desktop app for generating evidence-based course review HTML from course materials.",
+  "main": "src/main.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "electron .",
+    "check": "node --check src/main.js && node --check src/preload.js && node --check src/core/profiles.js && node --check src/core/thinking.js && node --check src/core/llm.js && node --check src/core/extractor.js && node --check src/core/pipeline.js && node --check src/core/html.js && node --check src/renderer/renderer.js",
+    "test": "node --test test/*.test.js",
+    "dist": "node scripts/build.js",
+    "pack:win": "node scripts/build.js dir",
+    "test:desktop": "node scripts/desktop-test.js",
+    "dev": "electron ."
+  },
+  "build": {
+    "electronDist": "node_modules/electron/dist",
+    "npmRebuild": false,
+    "electronLanguages": [
+      "zh-CN",
+      "en-US"
+    ],
+    "appId": "com.local.course-review-studio",
+    "productName": "课程复习 Studio",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "signExecutable": false,
+      "target": [
+        "nsis"
+      ],
+      "artifactName": "${productName}-${version}-Setup.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
+  },
+  "dependencies": {
+    "@xmldom/xmldom": "0.8.15",
+    "adm-zip": "^0.6.1",
+    "katex": "^0.19.1",
+    "mammoth": "^1.13.1",
+    "pdf-parse": "^2.4.5",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
+  },
+  "devDependencies": {
+    "7zip-bin": "^5.2.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "lucide-static": "^1.94.0",
+    "playwright-core": "^1.66.1",
+    "rcedit": "^5.0.2"
+  }
+}

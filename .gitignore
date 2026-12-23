@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.tools/
+qa/
+electron-start.log
+coverage/
+.env
+.env.*
+!.env.example
+.course-review-studio.json
+*.tmp
+Thumbs.db
+Desktop.ini

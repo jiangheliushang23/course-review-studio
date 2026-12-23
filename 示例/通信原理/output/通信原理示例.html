@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
+<title>通信原理（自拟示例）复习指南</title><style>*{box-sizing:border-box}
+:root{--ink:#222f38;--accent:#006a61;--line:#d8e0df}
+body{margin:0;color:var(--ink);font:15px/1.7 'Segoe UI','Microsoft YaHei',sans-serif;overflow-wrap:anywhere}
+main{max-width:1250px;margin:auto;padding:30px 4% 80px}
+h1,h2,h3{line-height:1.35}
+h1{font-size:30px;margin:8px 0 20px}
+h2{font-size:21px;margin:0 0 18px}
+h3{font-size:17px;margin:0 0 12px}
+a,summary{color:var(--accent);cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+small,header p,li div{color:#576773;font-size:13px}
+header small,li small{color:var(--accent)}
+.stats{display:grid;grid-template-columns:repeat(6,1fr);background:#eff6f4;padding:14px;gap:12px;font-size:13px}
+strong{font:600 25px 'Segoe UI',sans-serif;display:block;color:var(--accent)}
+nav,.tools{display:flex;gap:12px;flex-wrap:wrap;align-items:center;padding:10px 0}
+nav{border-block:1px solid var(--line);gap:8px 22px}
+nav a{text-decoration:none}
+section{margin-top:32px}article,details{border-top:1px solid var(--line);padding:18px 0}
+ol{display:grid;grid-template-columns:1fr 1fr;gap:16px 36px;padding-left:26px}li::marker{color:var(--accent)}
+input,select{font:inherit;border-radius:6px;border:1px solid #bccac8;padding:6px 10px;max-width:100%;background:white}
+input{flex:1;min-width:220px}
+table{width:100%;font-size:14px;border-collapse:collapse;table-layout:fixed}
+th,td{padding:10px;vertical-align:top;text-align:left;border-bottom:1px solid var(--line)}
+th{background:#eef4f3}
+#ledger td:nth-child(4),#files td:nth-child(2){width:30%}
+mark,:target:not(section){color:inherit;background:#fff4d8}
+.step{display:grid;grid-template-columns:70px 1fr;margin-bottom:10px}
+.math{max-width:100%;display:inline-block;overflow-x:auto;vertical-align:middle}
+[hidden]{display:none!important}
+@media(max-width:850px){
+main{padding:20px 16px}h1{font-size:24px}.stats{grid-template-columns:repeat(3,1fr)}
+ol{grid-template-columns:1fr}thead{display:none}table,tbody,tr{display:block}
+tr{padding:12px 0;border-bottom:1px solid var(--line)}
+td{display:grid;grid-template-columns:78px minmax(0,1fr);width:100%!important;border:none;padding:4px 0}
+td::before{content:attr(data-title);color:#64727a;grid-row:1 / span 100}
+td>*{grid-column:2}td br{display:none}
+}
+</style></head><body><main>
+<header><small>课程复习 Studio　/　2026/12/23</small>
+<h1>通信原理（自拟示例）复习指南</h1><div class="stats"><div><strong>3</strong>去重资料</div><div><strong>1</strong>试卷文件</div><div><strong>1</strong>可计真题</div><div><strong>2</strong>可计作业题</div><div><strong>2</strong>考点</div><div><strong>0</strong>待核实项</div></div>
+<p>按文件内容去重。仅统计可在原文匹配引文的题目，扫描识别需核对。样本频次不代表考试概率。</p></header>
+<nav><a href="#rank">优先级</a><a href="#mapping">考点对照</a><a href="#practice">练习</a><a href="#questions">原题</a><a href="#sources">资料</a><a href="#notes">待核实</a><a href="#answers">答案</a></nav>
+<section id="rank"><h2>复习优先级</h2><ol><li><a href="#route-t0">信噪比换算</a> <small>优先</small><div>先把功率比换对，才能代入容量公式。</div></li><li><a href="#route-t1">信道容量</a> <small>优先</small><div>综合题要求计算容量后判断速率上限。</div></li></ol></section>
+<section id="mapping"><h2>考点与课件对照表</h2>
+<div class="tools"><input type="search" id="search" placeholder="搜索考点、资料或题号"><select id="level" aria-label="优先级"><option value="">全部优先级</option><option>优先</option><option>巩固</option><option>补充</option></select><small id="count"></small></div>
+<table id="crosswalk"><thead><tr><th>考点</th><th>掌握要求</th><th>作业</th><th>往年题</th><th>老师课件</th><th>补充资料</th><th>先做</th></tr></thead><tbody><tr id="t0" data-level="优先"><td data-title="考点"><a href="#route-t0">信噪比换算</a><br><small>优先</small></td><td data-title="掌握要求">能把 dB 值还原为功率比</td><td data-title="作业"><a href="#q0">平时作业 · 1</a></td><td data-title="往年题"><a href="#q2">往年题示例 · 一.1</a></td><td data-title="老师课件"><a href="../%E8%80%81%E5%B8%88%E8%AF%BE%E4%BB%B6.txt" target="_blank" rel="noopener noreferrer">老师课件.txt · 第 1 节</a></td><td data-title="补充资料">—</td><td data-title="先做"><a href="#q0">平时作业 · 1</a></td></tr><tr id="t1" data-level="优先"><td data-title="考点"><a href="#route-t1">信道容量</a><br><small>优先</small></td><td data-title="掌握要求">由带宽和信噪比判断可靠传输上限</td><td data-title="作业"><a href="#q1">平时作业 · 2</a></td><td data-title="往年题"><a href="#q2">往年题示例 · 一.1</a></td><td data-title="老师课件"><a href="../%E8%80%81%E5%B8%88%E8%AF%BE%E4%BB%B6.txt" target="_blank" rel="noopener noreferrer">老师课件.txt · 第 2 节</a></td><td data-title="补充资料">—</td><td data-title="先做"><a href="#q1">平时作业 · 2</a></td></tr></tbody></table></section><section id="practice"><h2>练习路线</h2><article id="route-t0"><h3>1 · 信噪比换算</h3><div class="step"><b>读课件</b><div>区分功率比和幅度比。<div><a href="../%E8%80%81%E5%B8%88%E8%AF%BE%E4%BB%B6.txt" target="_blank" rel="noopener noreferrer">老师课件.txt · 第 1 节</a></div></div></div><div class="step"><b>基础题</b><div>先算作业第 1 题。<div><a href="#q0">平时作业 · 1</a></div></div></div><div class="step"><b>综合题</b><div>提取试卷一.1 中的信噪比。<div><a href="#q2">往年题示例 · 一.1</a></div></div></div><div class="step"><b>自查</b><div>若为 0 dB，线性功率比是多少？</div></div><a href="#answer-t0">查看解题思路</a></article><article id="route-t1"><h3>2 · 信道容量</h3><div class="step"><b>读课件</b><div>标出带宽单位和对数的底。<div><a href="../%E8%80%81%E5%B8%88%E8%AF%BE%E4%BB%B6.txt" target="_blank" rel="noopener noreferrer">老师课件.txt · 第 2 节</a></div></div></div><div class="step"><b>基础题</b><div>用作业第 2 题检查单位。<div><a href="#q1">平时作业 · 2</a></div></div></div><div class="step"><b>综合题</b><div>试卷一.1，比较目标速率与容量。<div><a href="#q2">往年题示例 · 一.1</a></div></div></div><div class="step"><b>自查</b><div>线性功率比固定时，带宽翻倍会怎样？</div></div><a href="#answer-t1">查看解题思路</a></article></section>
+<section id="questions"><h2>逐题索引</h2><table id="ledger"><thead><tr><th>原题号</th><th>类别</th><th>原文件</th><th>题目</th><th>考点</th><th>证据</th></tr></thead><tbody><tr id="q0" data-level=""><td data-title="原题号">1</td><td data-title="类别">作业</td><td data-title="原文件"><a href="../%E5%B9%B3%E6%97%B6%E4%BD%9C%E4%B8%9A.txt" target="_blank" rel="noopener noreferrer">平时作业.txt · 第 1 题</a></td><td data-title="题目">信噪比为 20 dB，换算成线性功率比。</td><td data-title="考点"><a href="#route-t0">信噪比换算</a></td><td data-title="证据">已核实</td></tr><tr id="q1" data-level=""><td data-title="原题号">2</td><td data-title="类别">作业</td><td data-title="原文件"><a href="../%E5%B9%B3%E6%97%B6%E4%BD%9C%E4%B8%9A.txt" target="_blank" rel="noopener noreferrer">平时作业.txt · 第 2 题</a></td><td data-title="题目">带宽为 1 kHz，线性信噪比为 3，求信道容量。</td><td data-title="考点"><a href="#route-t1">信道容量</a></td><td data-title="证据">已核实</td></tr><tr id="q2" data-level=""><td data-title="原题号">一.1</td><td data-title="类别">往年题</td><td data-title="原文件"><a href="../%E5%BE%80%E5%B9%B4%E9%A2%98%E7%A4%BA%E4%BE%8B.txt" target="_blank" rel="noopener noreferrer">往年题示例.txt · 一.1</a></td><td data-title="题目">带宽为 3 kHz，信噪比为 10 dB。能否以 12 kbit/s 可靠传输？</td><td data-title="考点"><a href="#route-t0">信噪比换算</a>、<a href="#route-t1">信道容量</a></td><td data-title="证据">已核实</td></tr></tbody></table></section>
+<section id="sources"><h2>资料目录</h2><p>PDF 采用阅读器页码，PPT 采用放映顺序。压缩包内的文件链接指向原压缩包。网页原文需联网查看。</p><table id="files"><thead><tr><th>编号</th><th>文件</th><th>类别</th><th>长度</th><th>提取记录</th></tr></thead><tbody><tr id="m0" data-level=""><td data-title="编号">m0</td><td data-title="文件"><a href="../%E8%80%81%E5%B8%88%E8%AF%BE%E4%BB%B6.txt" target="_blank" rel="noopener noreferrer">老师课件.txt</a></td><td data-title="类别">老师课件</td><td data-title="长度">—</td><td data-title="提取记录">已提取</td></tr><tr id="m1" data-level=""><td data-title="编号">m1</td><td data-title="文件"><a href="../%E5%B9%B3%E6%97%B6%E4%BD%9C%E4%B8%9A.txt" target="_blank" rel="noopener noreferrer">平时作业.txt</a></td><td data-title="类别">作业</td><td data-title="长度">—</td><td data-title="提取记录">已提取</td></tr><tr id="m2" data-level=""><td data-title="编号">m2</td><td data-title="文件"><a href="../%E5%BE%80%E5%B9%B4%E9%A2%98%E7%A4%BA%E4%BE%8B.txt" target="_blank" rel="noopener noreferrer">往年题示例.txt</a></td><td data-title="类别">往年题</td><td data-title="长度">—</td><td data-title="提取记录">已提取</td></tr></tbody></table></section>
+<section id="notes"><h2>待核实事项</h2>本次没有额外标记。</section>
+<section id="answers"><h2>参考答案与易错点</h2><p>以下为模型整理的解题思路，请以教师原解为准。</p><div id="answer-t0"><details><summary>信噪比换算</summary><p>作业 1。<span class="math"><span class="katex"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>r</mi><mo>=</mo><msup><mn>10</mn><mrow><mn>20</mn><mi mathvariant="normal">/</mi><mn>10</mn></mrow></msup><mo>=</mo><mn>100</mn></mrow><annotation encoding="application/x-tex">r=10^{20/10}=100</annotation></semantics></math></span></span>。<br>试卷一.1。<span class="math"><span class="katex"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>r</mi><mo>=</mo><msup><mn>10</mn><mrow><mn>10</mn><mi mathvariant="normal">/</mi><mn>10</mn></mrow></msup><mo>=</mo><mn>10</mn></mrow><annotation encoding="application/x-tex">r=10^{10/10}=10</annotation></semantics></math></span></span>。<br>自查。<span class="math"><span class="katex"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msup><mn>10</mn><mn>0</mn></msup><mo>=</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">10^0=1</annotation></semantics></math></span></span>。</p><p><b>易错点</b>　功率比用 10，等阻抗下的幅度比才用 20。</p><p><a href="#route-t0">返回练习</a></p></details></div><div id="answer-t1"><details><summary>信道容量</summary><p>作业 2。<span class="math"><span class="katex"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>C</mi><mo>=</mo><mn>1000</mn><msub><mrow><mi>log</mi><mo>⁡</mo></mrow><mn>2</mn></msub><mo stretchy="false">(</mo><mn>1</mn><mo>+</mo><mn>3</mn><mo stretchy="false">)</mo><mo>=</mo><mn>2000</mn></mrow><annotation encoding="application/x-tex">C=1000\log_2(1+3)=2000</annotation></semantics></math></span></span> bit/s。<br>试卷一.1。<span class="math"><span class="katex"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>C</mi><mo>=</mo><mn>3000</mn><msub><mrow><mi>log</mi><mo>⁡</mo></mrow><mn>2</mn></msub><mo stretchy="false">(</mo><mn>11</mn><mo stretchy="false">)</mo><mo>≈</mo><mn>10378</mn></mrow><annotation encoding="application/x-tex">C=3000\log_2(11)\approx10378</annotation></semantics></math></span></span> bit/s。12 kbit/s 超过这一上限，无法实现可靠传输。<br>自查。容量也翻倍。</p><p><b>易错点</b>　带宽要先从 kHz 换成 Hz。</p><p><b>适用约定</b>　采用带限加性白高斯噪声信道，<span class="math"><span class="katex"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>S</mi><mi mathvariant="normal">/</mi><mi>N</mi></mrow><annotation encoding="application/x-tex">S/N</annotation></semantics></math></span></span> 为线性功率比。</p><p><a href="#route-t1">返回练习</a></p></details></div></section></main>
+<script>
+const search=document.querySelector('#search'),level=document.querySelector('#level');
+const rows=[...document.querySelectorAll('#crosswalk tbody tr')];
+function filter(){
+ const q=search.value.trim().toLowerCase();
+ for(const r of rows) r.hidden=!!((level.value&&r.dataset.level!==level.value)||!r.textContent.toLowerCase().includes(q));
+ document.querySelector('#count').textContent=rows.filter(r=>!r.hidden).length+' / '+rows.length+' 个考点';
+}
+search.oninput=level.onchange=filter;filter();
+</script></body></html>

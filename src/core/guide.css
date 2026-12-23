@@ -1,0 +1,36 @@
+*{box-sizing:border-box}
+:root{--ink:#222f38;--accent:#006a61;--line:#d8e0df}
+body{margin:0;color:var(--ink);font:15px/1.7 'Segoe UI','Microsoft YaHei',sans-serif;overflow-wrap:anywhere}
+main{max-width:1250px;margin:auto;padding:30px 4% 80px}
+h1,h2,h3{line-height:1.35}
+h1{font-size:30px;margin:8px 0 20px}
+h2{font-size:21px;margin:0 0 18px}
+h3{font-size:17px;margin:0 0 12px}
+a,summary{color:var(--accent);cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+small,header p,li div{color:#576773;font-size:13px}
+header small,li small{color:var(--accent)}
+.stats{display:grid;grid-template-columns:repeat(6,1fr);background:#eff6f4;padding:14px;gap:12px;font-size:13px}
+strong{font:600 25px 'Segoe UI',sans-serif;display:block;color:var(--accent)}
+nav,.tools{display:flex;gap:12px;flex-wrap:wrap;align-items:center;padding:10px 0}
+nav{border-block:1px solid var(--line);gap:8px 22px}
+nav a{text-decoration:none}
+section{margin-top:32px}article,details{border-top:1px solid var(--line);padding:18px 0}
+ol{display:grid;grid-template-columns:1fr 1fr;gap:16px 36px;padding-left:26px}li::marker{color:var(--accent)}
+input,select{font:inherit;border-radius:6px;border:1px solid #bccac8;padding:6px 10px;max-width:100%;background:white}
+input{flex:1;min-width:220px}
+table{width:100%;font-size:14px;border-collapse:collapse;table-layout:fixed}
+th,td{padding:10px;vertical-align:top;text-align:left;border-bottom:1px solid var(--line)}
+th{background:#eef4f3}
+#ledger td:nth-child(4),#files td:nth-child(2){width:30%}
+mark,:target:not(section){color:inherit;background:#fff4d8}
+.step{display:grid;grid-template-columns:70px 1fr;margin-bottom:10px}
+.math{max-width:100%;display:inline-block;overflow-x:auto;vertical-align:middle}
+[hidden]{display:none!important}
+@media(max-width:850px){
+main{padding:20px 16px}h1{font-size:24px}.stats{grid-template-columns:repeat(3,1fr)}
+ol{grid-template-columns:1fr}thead{display:none}table,tbody,tr{display:block}
+tr{padding:12px 0;border-bottom:1px solid var(--line)}
+td{display:grid;grid-template-columns:78px minmax(0,1fr);width:100%!important;border:none;padding:4px 0}
+td::before{content:attr(data-title);color:#64727a;grid-row:1 / span 100}
+td>*{grid-column:2}td br{display:none}
+}

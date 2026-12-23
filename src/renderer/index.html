@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'">
+<title>课程复习 Studio</title>
+<link rel="stylesheet" href="./styles.css">
+<link rel="stylesheet" href="./icons.css">
+</head>
+<body>
+<header><h1><i data-icon="book-open-text"></i>课程复习 Studio</h1>
+<span id="storage"><i data-icon="shield-check"></i><span id="storageStatus">正在检查安全存储</span></span>
+<button id="newProjectBtn"><i data-icon="file-plus-2"></i>新项目</button>
+<button id="restoreBtn"><i data-icon="folder-open"></i>打开项目</button></header>
+<aside>
+<div class="line"><h2>模型服务</h2><button id="newProfileBtn" class="plain" title="新建服务"><i data-icon="plus"></i>新建</button></div>
+<select id="profileSelect" aria-label="选择服务"></select>
+<label>配置名称<input id="profileName" placeholder="例如 主力服务"></label>
+<label>Base URL<input id="baseUrl" type="url" placeholder="https://api.example.com/v1" spellcheck="false"></label>
+<label>API Key<input id="apiKey" type="password" autocomplete="off" placeholder="本地服务可留空"></label>
+<label class="inline-label">参数格式<select id="thinkingFormat" aria-label="思考参数格式"></select></label>
+<div class="buttons">
+<button id="saveProfileBtn" title="保存配置"><i data-icon="save"></i>保存</button>
+<button id="fetchModelsBtn" class="tint"><i data-icon="refresh-cw"></i>获取模型</button>
+<button id="deleteProfileBtn" class="plain" title="删除服务" disabled><i data-icon="trash-2"></i></button></div>
+<small id="profileHint" role="status"></small>
+<div class="buttons"><input id="manualModel" aria-label="手动填写模型 ID" placeholder="手动填写模型 ID"><button id="addModelBtn" title="添加模型并设为默认"><i data-icon="plus"></i></button></div>
+<hr><h2>默认模型</h2>
+<select id="defaultModel" aria-label="默认模型"></select>
+<label class="inline-label">思考强度<select id="defaultEffort" aria-label="默认思考强度"></select></label>
+<div class="privacy"><i data-icon="info"></i><span>运行时，相关文本和扫描图像会发给所选模型服务。项目数据保留在本机。</span></div>
+</aside>
+<main>
+<div class="workspace">
+<div class="project"><label>课程名称<input id="courseName" placeholder="课程名称"></label>
+<label>输出文件夹<span class="buttons"><input readonly id="outputDir" placeholder="资料目录下的 output"><button title="选择输出文件夹" id="pickOutputBtn"><i data-icon="folder-open"></i></button></span></label></div>
+<section><div class="line"><h2>课程资料 <small id="sourceCount"></small></h2>
+<button id="pickFilesBtn"><i data-icon="file-plus-2"></i>文件</button>
+<button id="pickFolderBtn"><i data-icon="folder-plus"></i>文件夹</button>
+<button id="urlBtn"><i data-icon="link"></i>网页</button>
+<button id="clearFilesBtn" class="plain" title="清空资料"><i data-icon="trash-2"></i></button></div>
+<div class="buttons" id="urlRow" hidden><input id="urlInput" type="url" placeholder="公开网页链接 https://"><button class="tint" id="addUrlBtn">添加</button></div>
+<div id="dropZone">
+<div id="empty"><i data-icon="cloud-upload"></i><b>往年题、老师课件、平时作业</b><small>PDF · PPT · Word · Excel · Markdown · 图片 · ZIP</small></div>
+<div id="sourceList"></div></div></section>
+<section>
+<div class="line"><h2>生成流程</h2><div class="switch"><button class="mode-button active" data-mode="all">一键生成</button><button class="mode-button" data-mode="step">分阶段</button></div></div>
+<div id="stageList"><div class="stage-head"><span>处理阶段</span><span>状态</span><span>模型</span><span>思考强度</span><span></span></div></div>
+</section>
+<section><div class="line"><h2>运行记录</h2><button class="plain" id="clearLogBtn" title="清空记录"><i data-icon="eraser"></i></button></div>
+<div id="log"></div></section>
+</div>
+<footer><div id="summary" role="status">等待导入资料</div>
+<button id="openOutputBtn" disabled><i data-icon="external-link"></i>打开 HTML</button>
+<button id="stopBtn" hidden><i data-icon="square"></i>停止</button>
+<button id="runAllBtn" class="primary"><i data-icon="play"></i><span>一键生成</span></button></footer>
+</main>
+<script src="./renderer.js"></script></body></html>
