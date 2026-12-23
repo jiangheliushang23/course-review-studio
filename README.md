@@ -51,6 +51,10 @@
 - 每个输出目录保存一个项目。`.course-review-studio.json` 含原始路径、抽取文本、题目、映射和阶段进度，未加密。项目和 HTML 均可能含课程资料，分享前请检查。
 - 导出的单文件 HTML 无需联网即可检索、筛选、看题和展开答案。链接到本机原文件时需保持相对位置，跨盘使用绝对路径。ZIP 中的文件链接指向原压缩包，网页来源需要网络。PDF 页码以阅读器为准，PPT 以放映顺序为准。
 
+## 许可证
+
+本项目自有代码采用 GNU GPL 第 3 版，仅此版本（SPDX 标识 `GPL-3.0-only`）。完整许可证条款请参阅 [GNU GPL v3](https://www.gnu.org/licenses/gpl-3.0.html)。第三方依赖及资源仍遵循各自许可证。
+
 ## 支持范围
 
 - 支持 PDF、PPT/PPTX、DOC/DOCX、XLS/XLSX/XLSM、CSV、TXT、Markdown、JPG/PNG/WebP、ZIP 和公开静态 HTTP(S) 网页。旧版 PPT、DOC 需要本机安装 LibreOffice 或相应的桌面版 Office。

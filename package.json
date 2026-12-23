@@ -2,6 +2,7 @@
   "name": "course-review-studio",
   "productName": "课程复习 Studio",
   "author": "Course Review Studio",
+  "license": "GPL-3.0-only",
   "version": "0.2.0",
   "description": "Local Windows desktop app for generating evidence-based course review HTML from course materials.",
   "main": "src/main.js",
