@@ -5,6 +5,7 @@ const profiles = require('./core/profiles');
 const { modelCatalog } = require('./core/llm');
 const { labels, formats, budgets } = require('./core/thinking');
 const { STAGES, loadState, runAll, runStage } = require('./core/pipeline');
+const { renderTabletHtml } = require('./core/html');
 const { summarizeCheckpoints } = require('./core/checkpoints');
 
 let mainWindow;
@@ -128,6 +129,18 @@ function registerIpc() {
   ipcMain.handle('shell:openPath', async (_event, targetPath) => {
     if (!targetPath || !path.isAbsolute(targetPath) || path.extname(targetPath).toLowerCase()!=='.html' || !fs.existsSync(targetPath)) return '没有可打开的路径。';
     return shell.openPath(targetPath);
+  });
+
+  ipcMain.handle('html:exportTablet', async (_event, sourcePath) => {
+    if (!sourcePath || !path.isAbsolute(sourcePath) || path.extname(sourcePath).toLowerCase()!=='.html' || !fs.existsSync(sourcePath)) {
+      throw new Error('请先生成普通 HTML 复习指南。');
+    }
+    const outputDir=path.dirname(sourcePath);
+    const state=loadState(outputDir);
+    if (!state || state.version!==2 || path.resolve(state.outputPath||'')!==path.resolve(sourcePath) || !state.stages?.html) {
+      throw new Error('项目记录与 HTML 不匹配，请重新生成普通 HTML 后再导出。');
+    }
+    return renderTabletHtml(state,outputDir,(state.courseName||'课程')+'平板离线版.html');
   });
 }
 

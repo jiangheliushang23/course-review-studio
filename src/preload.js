@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('courseReview', {
   runAll: (input) => ipcRenderer.invoke('pipeline:runAll', input),
   runStage: (input) => ipcRenderer.invoke('pipeline:runStage', input),
   openPath: (targetPath) => ipcRenderer.invoke('shell:openPath', targetPath),
+  exportTablet: (sourcePath) => ipcRenderer.invoke('html:exportTablet', sourcePath),
   getDroppedPaths: (files) => [...files].map((file) => webUtils.getPathForFile(file)).filter(Boolean),
   onProgress: (callback) => {
     const listener = (_event, payload) => callback(payload);

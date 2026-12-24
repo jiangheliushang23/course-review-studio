@@ -257,6 +257,17 @@ async function main(){
     await win.click('#runAllBtn');
     await win.waitForSelector('#openOutputBtn:enabled');
     assert.notEqual(result.outputPath,project().outputPath);
+    await app.evaluate(({shell})=>{shell.openPath=async()=>'';});
+    assert(await win.isEnabled('#exportTabletBtn'));
+    await win.click('#exportTabletBtn');
+    await win.waitForFunction(()=>document.querySelector('#summary').textContent.includes('平板离线版已生成'));
+    const tabletPath=fs.readdirSync(output).filter(name=>name.endsWith('平板离线版.html')).map(name=>path.join(output,name)).at(-1);
+    assert(tabletPath&&fs.existsSync(tabletPath));
+    const tabletHtml=fs.readFileSync(tabletPath,'utf8');
+    assert(!tabletHtml.includes(materialDir));
+    assert(!/href=["'](?:file:|https?:|\.\.\/)/i.test(tabletHtml));
+    assert.match(tabletHtml,/data-embedded-source="m\d+"/);
+    assert.match(tabletHtml,/data-page="1"/);
 
     browser=await chromium.launch({channel:'msedge',headless:true});
     for (const [width,height] of [[1440,900],[390,844]]){
@@ -283,6 +294,19 @@ async function main(){
       assert(await page.locator('details').evaluate(d=>d.open));
       await page.close();
     }
+    const stateOnDisk=project();
+    const textMaterial=stateOnDisk.materials.find(material=>path.basename(material.path)==='作业.md');
+    assert(textMaterial);
+    const tabletPage=await browser.newPage({viewport:{width:390,height:844},offline:true});
+    await tabletPage.goto(pathToFileURL(tabletPath).href);
+    await tabletPage.waitForSelector('#crosswalk');
+    const popupPromise=tabletPage.waitForEvent('popup');
+    await tabletPage.locator('a[data-embedded-source="'+textMaterial.id+'"]').first().click();
+    const sourcePage=await popupPromise;
+    await sourcePage.waitForLoadState('domcontentloaded');
+    assert.match(await sourcePage.locator('body').innerText(),/计算理想信道可传输速率/);
+    await sourcePage.close();
+    await tabletPage.close();
     console.log('Desktop smoke passed',requests.length,'local model requests');
   }catch(e){
     console.error('desktop test failure:',e);

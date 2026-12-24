@@ -1,10 +1,10 @@
-# 课程复习 Studio · Windows x64 个人版 v0.4.1
+# 课程复习 Studio · Windows x64 个人版 v0.4.2
 
 把往年题、老师课件和平时作业整理成可搜索的离线 HTML。可以先打开 [通信原理自拟示例](示例/通信原理/output/通信原理示例.html)，查看公式、逐题出处和折叠解答。这份手工构造的样例只演示排版与导航。
 
 ## 第一次使用
 
-1. 双击 `dist-v0.4.1/win-unpacked/课程复习 Studio.exe`，保留同目录的其他文件。也可以运行 `dist-v0.4.1/课程复习 Studio-0.4.1-Setup.exe` 安装。个人构建没有数字签名。
+1. 双击 `dist-v0.4.2/win-unpacked/课程复习 Studio.exe`，保留同目录的其他文件。也可以运行 `dist-v0.4.2/课程复习 Studio-0.4.2-Setup.exe` 安装。个人构建没有数字签名。
 2. 新建服务，填入服务名称、Base URL 和自己的 API Key。地址要包含服务要求的前缀，例如 `https://api.example.com/v1`。远程地址要求 HTTPS，本机支持 `http://127.0.0.1:端口/v1`。本机服务可以不填密钥。
 3. 点「获取模型」自动保存并请求 `GET /models`。没有模型列表时，输入模型 ID，点击旁边的加号。接口需要支持 `POST /chat/completions` 和 JSON 文本。默认通过 OpenAI 兼容的 SSE 流式回复。需要多个服务时重复新建。
 4. 选择默认模型和思考强度，按需给三个 AI 阶段指定不同的服务、模型和强度。扫描件和图片需要在「扫描识别与逐题提取」选择支持 image_url 的视觉模型。
@@ -66,7 +66,7 @@
 - 密钥由 Electron safeStorage 通过 Windows 用户账户加密保存在应用数据目录。服务名、地址和模型列表保存在本机。更换带密钥的服务地址时必须重填密钥。
 - 选择文件夹会递归处理支持的格式。开始生成前请检查目录内是否含无关或私密文件。应用把相应文本、题目、图片或扫描页直接发给所选服务。计费和数据留存取决于服务提供者。长课件、整本扫描件和重复运行会增加请求次数。停止不能撤回已发出的请求。
 - 每个输出目录保存一个项目。`.course-review-studio.json` 含原始路径、抽取文本、题目、映射、模型请求断点结果和阶段进度，未加密且不含 API Key。项目和 HTML 均可能含课程资料，分享前请检查。
-- 导出的单文件 HTML 无需联网即可检索、筛选、看题和展开答案。链接到本机原文件时需保持相对位置，跨盘使用绝对路径。ZIP 中的文件链接指向原压缩包，网页来源需要网络。PDF 页码以阅读器为准，PPT 以放映顺序为准。
+- 普通 HTML 无需联网即可检索、筛选、看题和展开答案，原始资料链接仍依赖资料文件位置。生成后可点「生成平板离线版」，把原始资料副本嵌入一个独立 HTML，适合传到平板后离线使用。该文件可能较大，Office 原件会下载到平板；网页来源只包含已提取文字。PDF 页码以阅读器为准，PPT 以放映顺序为准。
 
 ## 许可证
 
@@ -96,4 +96,4 @@ node scripts/desktop-test.js ".\dist\win-unpacked\课程复习 Studio.exe"
 
 桌面测试使用临时目录、本地模拟服务和 Edge 离线模式。若 NSIS 下载超时，可运行 `./scripts/prepare-build.ps1` 下载并校验本地工具后重试。仅生成免安装目录时可用 `pnpm run pack:win`。
 
-如果已有应用进程占用 `dist/win-unpacked`，可在 PowerShell 中先运行 `$env:CRS_DIST_DIR='dist-v0.4.1'`，再运行 `pnpm run dist`。构建结束后可运行 `Remove-Item Env:CRS_DIST_DIR` 恢复默认目录。
+如果已有应用进程占用 `dist/win-unpacked`，可在 PowerShell 中先运行 `$env:CRS_DIST_DIR='dist-v0.4.2'`，再运行 `pnpm run dist`。构建结束后可运行 `Remove-Item Env:CRS_DIST_DIR` 恢复默认目录。

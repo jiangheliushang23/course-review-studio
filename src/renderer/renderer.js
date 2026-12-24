@@ -2,7 +2,7 @@
 const api=window.courseReview;
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const modelKey='review-models';
-const state={profiles:[],sources:[],categories:{},stageSelections:{},defaultSelection:null,profileId:'',stages:[],done:{},checkpoints:{},mode:'all',running:false,outputPath:''};
+const state={profiles:[],sources:[],categories:{},stageSelections:{},defaultSelection:null,profileId:'',stages:[],done:{},checkpoints:{},mode:'all',running:false,tabletExporting:false,outputPath:''};
 state.defaultEffort='default';
 state.stageEfforts={};
 const current=()=>state.profiles.find(p=>p.id===state.profileId);
@@ -179,6 +179,9 @@ function refresh(){
     btn.innerHTML=done?'<i data-icon="refresh-cw"></i>重跑':hasCheckpoint?'<i data-icon="refresh-cw"></i>续跑':'<i data-icon="play"></i>运行';
   });
   $('#openOutputBtn').disabled=state.running||!state.outputPath;
+  const tabletButton=$('#exportTabletBtn');
+  tabletButton.disabled=state.running||state.tabletExporting||!state.outputPath;
+  tabletButton.innerHTML=state.tabletExporting?'<i data-icon="book-open-text"></i>正在打包…':'<i data-icon="book-open-text"></i>生成平板离线版';
   $('#runAllBtn span').textContent=state.running?'处理中':state.mode==='all'?'一键生成':state.done.html?'重新开始':'下一阶段';
   $('#deleteProfileBtn').disabled=state.running||!current();
 }
@@ -347,6 +350,16 @@ async function init(){
   $$('.mode-button').forEach(btn=>btn.onclick=()=>mode(btn.dataset.mode));
   on('#runAllBtn',()=>generate(state.mode==='all'?null:state.stages.find(s=>!state.done[s.id])?.id||'inventory'));
   on('#openOutputBtn',async()=>{const error=await api.openPath(state.outputPath);if(error)throw new Error(error);});
+  on('#exportTabletBtn',async()=>{
+    if(!state.outputPath)throw new Error('请先生成普通 HTML 复习指南。');
+    state.tabletExporting=true;refresh();
+    try{
+      const tabletPath=await api.exportTablet(state.outputPath);
+      log('平板离线版已生成 · '+tabletPath,'success');
+      const error=await api.openPath(tabletPath);
+      if(error)throw new Error(error);
+    }finally{state.tabletExporting=false;refresh();}
+  });
   on('#stopBtn',async()=>{await api.stop();log('正在停止');});
   on('#clearLogBtn',()=>$('#log').replaceChildren());
   log(state.profiles.length?'已载入 '+state.profiles.length+' 个服务':'等待配置模型服务');
