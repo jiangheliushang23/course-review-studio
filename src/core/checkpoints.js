@@ -19,6 +19,11 @@ function checkpointMatches(checkpoint, expectedFingerprint) {
   return Boolean(checkpoint && checkpoint.version === 1 && checkpoint.fingerprint === expectedFingerprint);
 }
 
+function upgradeInventoryCheckpoint(checkpoint, expectedFingerprint) {
+  const completed=Object.fromEntries(Object.entries(checkpoint?.completed||{}).filter(([unitId])=>unitId.startsWith('ocr:')));
+  return {...checkpoint,fingerprint:expectedFingerprint,completed,total:Object.keys(completed).length,updatedAt:new Date().toISOString()};
+}
+
 function summarizeCheckpoints(checkpoints = {}) {
   return Object.fromEntries(Object.entries(checkpoints).map(([stage, checkpoint]) => [stage, {
     completed: countCompleted(checkpoint),
@@ -35,4 +40,4 @@ function summarizeCheckpoints(checkpoints = {}) {
   }]));
 }
 
-module.exports = { fingerprint, countCompleted, checkpointMatches, summarizeCheckpoints };
+module.exports = { fingerprint, countCompleted, checkpointMatches, upgradeInventoryCheckpoint, summarizeCheckpoints };

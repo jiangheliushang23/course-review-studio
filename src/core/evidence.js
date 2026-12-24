@@ -40,6 +40,117 @@ function materialBatches(materials, limit = 12500) {
   return packets;
 }
 
+function lineRecords(text) {
+  const rows=[];
+  for(let start=0;start<text.length;){
+    const newline=text.indexOf('\n',start);
+    const end=newline<0?text.length:newline+1;
+    rows.push({start,end,text:text.slice(start,end).replace(/\r?\n$/,'').trim()});
+    start=end;
+  }
+  return rows;
+}
+
+function isPaperHeading(line) {
+  return /^(?:(?:19|20)\d{2}\s*[-–—~至]\s*(?:19|20)\d{2}(?:\s*(?:学年|年|第|[《【])|\s+[^\n]{0,24}(?:试卷|试题|考试))|未标年份附卷|第[一二三四五六七八九十\d]+套(?:试卷|试题)|(?:期中|期末)(?:考试|试卷|试题))/.test(line);
+}
+
+function isSectionHeading(line) {
+  return /^(?:[一二三四五六七八九十百]+[、．.]|第[一二三四五六七八九十\d]+[大题])/.test(line);
+}
+
+function isExamAppendixHeading(line) {
+  return /^(?:原图|原卷|扫描|照片|试卷|题目|历年题)(?:文件名)?索引\s*$/.test(line);
+}
+
+function examPapers(text) {
+  const rows=lineRecords(text);
+  const firstPaper=rows.find(row=>isPaperHeading(row.text));
+  const appendix=rows.find(row=>isExamAppendixHeading(row.text));
+  if(firstPaper&&appendix&&appendix.start>firstPaper.start)text=text.slice(0,appendix.start);
+  const starts=lineRecords(text).filter(row=>isPaperHeading(row.text)).map(row=>row.start);
+  if(starts.length<2)return [text];
+  const boundaries=[0,...starts.slice(1)];
+  return boundaries.map((start,index)=>text.slice(start,boundaries[index+1]??text.length));
+}
+
+function questionEntries(text) {
+  return lineRecords(text).filter(row=>{
+    if(isSectionHeading(row.text))return false;
+    if(/^\d{1,3}\s*[.．、]\s*(?:填空|选择|判断|简答|计算|论述|证明|设计|综合).{0,12}题/.test(row.text))return false;
+    return /^(?:\d{1,3}\s*[.．、)]|[（(]\s*\d{1,3}\s*[）)]|[一二三四五六七八九十]+[、．.])\s*\S/.test(row.text);
+  });
+}
+
+function contextForQuestion(text, offset) {
+  let paper='',section='';
+  for(const row of lineRecords(text)){
+    if(row.start>=offset)break;
+    if(isPaperHeading(row.text))paper=row.text;
+    if(isSectionHeading(row.text))section=row.text;
+  }
+  return [...new Set([paper,section].filter(Boolean))].join('\n');
+}
+
+function questionGroups(text, maxQuestions, maxChars) {
+  const entries=questionEntries(text);
+  if(!entries.length)return splitText(text,maxChars).map((part,index)=>({text:part,questionCount:0,continued:index>0}));
+  const groups=[];
+  let currentText=text.slice(0,entries[0].start),currentQuestions=0;
+  for(let i=0;i<entries.length;i++){
+    const entry=entries[i],end=entries[i+1]?.start??text.length;
+    const question=text.slice(entry.start,end);
+    if(currentQuestions&&(currentQuestions>=maxQuestions||currentText.length+question.length>maxChars)){
+      groups.push({text:currentText,questionCount:currentQuestions});
+      currentText=contextForQuestion(text,entry.start);
+      if(currentText)currentText+='\n';
+      currentQuestions=0;
+    }
+    currentText+=question;
+    currentQuestions++;
+  }
+  if(currentText)groups.push({text:currentText,questionCount:currentQuestions});
+  return groups.flatMap(group=>splitText(group.text,maxChars).map((part,index)=>({
+    text:part,questionCount:index===0?group.questionCount:0,continued:index>0,
+  })));
+}
+
+function inventoryBatches(materials, limit=12500, maxQuestions=15) {
+  const packets=[];
+  let regularRun=[];
+  function flushRegular(){
+    if(regularRun.length)packets.push(...materialBatches(regularRun,limit));
+    regularRun=[];
+  }
+  for(const material of materials){
+    if(material.duplicateOf||!material.text?.trim())continue;
+    if(!['exam','homework'].includes(material.categoryGuess)){
+      regularRun.push(material);
+      continue;
+    }
+    flushRegular();
+    const papers=material.categoryGuess==='exam'?examPapers(material.text):[material.text];
+    const header=['【资料 '+material.id+'】',material.relativePath,'类别 '+material.categoryGuess,''].join('\n');
+    const maxBody=Math.max(1,limit-header.length-1);
+    for(const [paperIndex,paper] of papers.entries()){
+      const title=lineRecords(paper).find(row=>isPaperHeading(row.text))?.text||
+        (papers.length>1?'试卷 '+(paperIndex+1):material.name||material.relativePath);
+      const groups=questionGroups(paper,maxQuestions,maxBody);
+      for(const [groupIndex,group] of groups.entries()){
+        const parts=splitText(group.text,maxBody);
+        for(const [partIndex,part] of parts.entries()){
+          const questionLabel=group.continued||partIndex>0?'续段':group.questionCount?`约 ${group.questionCount} 题`:'';
+          packets.push({ids:new Set([material.id]),text:header+part,
+            label:[title,questionLabel].filter(Boolean).join(' · '),
+            paperIndex,groupIndex,partIndex});
+        }
+      }
+    }
+  }
+  flushRegular();
+  return packets;
+}
+
 function pageNumber(location) {
   return Number(str(location).match(/(?:幻灯片|第|[pP](?:age)?\.?|[sS]lide)\s*(\d+)|^(\d+)\s*[页张]/)?.slice(1).find(Boolean) || 0);
 }
@@ -114,4 +225,4 @@ function mergeInventory(parts, state) {
   state.inventoryNotes = [...new Set(state.notes)];
 }
 
-module.exports = { list, names, str, clean, evidence, mergeInventory, materialBatches, pageNumber };
+module.exports = { list, names, str, clean, evidence, mergeInventory, materialBatches, inventoryBatches, pageNumber };

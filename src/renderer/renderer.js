@@ -2,7 +2,7 @@
 const api=window.courseReview;
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const modelKey='review-models';
-const state={profiles:[],sources:[],categories:{},stageSelections:{},defaultSelection:null,profileId:'',stages:[],done:{},checkpoints:{},mode:'all',running:false,tabletExporting:false,outputPath:''};
+const state={profiles:[],sources:[],categories:{},stageSelections:{},defaultSelection:null,profileId:'',stages:[],done:{},checkpoints:{},mode:'all',running:false,tabletExporting:false,outputPath:'',activeRequest:null};
 state.defaultEffort='default';
 state.stageEfforts={};
 const current=()=>state.profiles.find(p=>p.id===state.profileId);
@@ -20,6 +20,21 @@ function log(message,kind='') {
 }
 function failure(error){
   log(String(error.message||error).replace(/^Error invoking remote method '.*?': (?:Error: )?/,''),'error');
+}
+function updateRequestStatus(){
+  const request=state.activeRequest;
+  if(!request)return;
+  const elapsed=Math.max(0,Math.floor((Date.now()-request.startedAt)/1000));
+  const duration=elapsed<60?elapsed+' 秒':Math.floor(elapsed/60)+' 分 '+String(elapsed%60).padStart(2,'0')+' 秒';
+  const activity=request.receivedBytes
+    ?'已接收 '+(request.receivedBytes<1024?request.receivedBytes+' B':(request.receivedBytes/1024).toFixed(1)+' KB')
+    :(request.streamed?'等待首段流式数据':'等待响应数据');
+  const total=request.timeouts?.totalMs;
+  const totalText=total?(total/60000<60?Math.round(total/60000)+' 分钟总时限':Math.round(total/3600000*10)/10+' 小时总时限'):'';
+  const message=[request.label,activity,duration,totalText].filter(Boolean).join(' · ');
+  const status=$('#summary');
+  status.textContent=status.title=message;
+  status.className='';
 }
 function on(selector,action){
   $(selector).addEventListener('click',()=>Promise.resolve().then(action).catch(failure));
@@ -299,11 +314,21 @@ async function init(){
   if(stored)Object.assign(state,JSON.parse(stored));
   if(!current())state.profileId=state.profiles[0]?.id||'';
   renderStages();renderProfile();refresh();
+  setInterval(updateRequestStatus,1000);
   api.onProgress(p=>{
     if(p.type==='stage-start')$('#status-'+p.stage).textContent='运行中';
     if(p.type==='stage-done')$('#status-'+p.stage).textContent='已完成';
     if(p.type==='checkpoint-pending')$('#status-'+p.stage).textContent='请求中 · '+p.completed+'/'+p.total;
     if(p.type==='checkpoint')$('#status-'+p.stage).textContent='断点 '+p.completed+'/'+p.total;
+    if(p.type==='request-start'){
+      state.activeRequest={stage:p.stage,label:p.label,startedAt:p.startedAt,receivedBytes:0,streamed:p.streamed,timeouts:p.timeouts};
+      updateRequestStatus();
+    }
+    if(p.type==='request-progress'&&state.activeRequest?.stage===p.stage){
+      state.activeRequest.receivedBytes=p.receivedBytes;
+      updateRequestStatus();
+    }
+    if(p.type==='request-finish'&&state.activeRequest?.stage===p.stage)state.activeRequest=null;
     if(p.type==='extract')log('提取 '+p.current+' / '+p.total+' · '+p.name);
     if(p.message)log(p.message,p.type==='warning'?'error':'');
   });

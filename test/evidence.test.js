@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const AdmZip = require('adm-zip');
-const { evidence, materialBatches } = require('../src/core/evidence');
+const { evidence, materialBatches, inventoryBatches } = require('../src/core/evidence');
 const { extractMaterials } = require('../src/core/extractor');
 const profiles = require('../src/core/profiles');
 const { renderReviewHtml } = require('../src/core/html');
@@ -43,6 +43,57 @@ test('batching retains the end of a long document and all following files',()=>{
   for (const m of inputs) assert(combined.includes(m.text.slice(-3)));
   assert(result.every(p=>p.text.length<=12500));
 });
+
+test('inventory batches keep exam papers together and cap question counts',()=>{
+  const exam={id:'m0001',name:'历年试卷.docx',relativePath:'历年试卷.docx',categoryGuess:'exam',text:[
+    '2024–2025 学年第 2 学期','一、选择题','1．第一道选择题，求信道容量。','2．第二道选择题，求编码效率。',
+    '3．第三道选择题，判断信号带宽。','2023–2024 学年第 1 学期','一、简答题',
+    '1．解释香农公式的适用条件。','2．说明信噪比的含义。',
+  ].join('\n')};
+  const batches=inventoryBatches([exam],500,2);
+  assert.equal(batches.length,3);
+  assert(batches.every(batch=>batch.text.length<=500));
+  assert.match(batches[0].label,/2024–2025 学年第 2 学期.*2 题/);
+  assert.match(batches[1].label,/2024–2025 学年第 2 学期.*1 题/);
+  assert.match(batches[2].label,/2023–2024 学年第 1 学期.*2 题/);
+  const all=batches.map(batch=>batch.text).join('\n');
+  for(const question of ['第一道选择题','第二道选择题','第三道选择题','解释香农公式','信噪比的含义'])
+    assert.equal(all.split(question).length-1,1,question);
+});
+
+test('exam index sections do not become extra paper batches',()=>{
+  const exam={id:'m0001',relativePath:'考试题.txt',categoryGuess:'exam',text:[
+    '2024–2025学年第 2 学期','一、简答题','1．解释香农公式。',
+    '原图索引','2024–2025《通信原理》：IMG_001、IMG_002。',
+  ].join('\n')};
+  const batches=inventoryBatches([exam]);
+  assert.equal(batches.length,1);
+  assert.match(batches[0].label,/2024–2025学年第 2 学期/);
+  assert.doesNotMatch(batches[0].text,/原图索引|IMG_001/);
+});
+
+test('oversized questions stay within the character cap and mark continuation batches',()=>{
+  const homework={id:'m0001',relativePath:'长题.txt',categoryGuess:'homework',text:'作业一\n1. '+('题干'.repeat(400))};
+  const batches=inventoryBatches([homework],500,15);
+  assert(batches.length>1);
+  assert(batches.every(batch=>batch.text.length<=500));
+  assert.match(batches[0].label,/约 1 题/);
+  assert(batches.slice(1).every(batch=>batch.label.endsWith('续段')));
+});
+
+test('inventory batches split homework by question count and retain generic batches',()=>{
+  const input=[
+    {id:'m0001',relativePath:'课件.txt',categoryGuess:'courseware',text:'课件片段'},
+    {id:'m0002',relativePath:'作业.txt',categoryGuess:'homework',text:'作业一\n1. 题目甲\n2. 题目乙\n3. 题目丙'},
+    {id:'m0003',relativePath:'答案.txt',categoryGuess:'answer',text:'答案片段'},
+  ];
+  const batches=inventoryBatches(input,1000,2);
+  assert.deepEqual(batches.map(batch=>[...batch.ids]),[['m0001'],['m0002'],['m0002'],['m0003']]);
+  assert.match(batches[1].label,/2 题/);
+  assert.match(batches[2].label,/1 题/);
+  assert(batches.every(batch=>batch.text.length<=1000));
+});
+
 test('moving a saved service to another origin requires a new key',async t=>{
   const root=temp(t);
   const app={getPath:()=>root};

@@ -1,4 +1,5 @@
 const {declaredLevels, parameters} = require('./thinking');
+const {createRequestGuard} = require('./request-timeout');
 
 function normalizeBaseUrl(value) {
   let base = String(value || '').trim().replace(/\/+$/, '');
@@ -28,8 +29,38 @@ function authHeaders(apiKey) {
   return headers;
 }
 
-async function parseResponse(response, effort='default') {
-  const text = await response.text();
+function reportResponseProgress(onProgress, receivedBytes, startedAt) {
+  if (typeof onProgress !== 'function') return;
+  try { onProgress({receivedBytes, elapsedMs:Date.now()-startedAt}); } catch {}
+}
+
+async function readResponseText(response, guard, onProgress, startedAt=Date.now()) {
+  if (!guard || !response.body?.getReader) return response.text();
+  const reader=response.body.getReader();
+  const decoder=new TextDecoder();
+  let text='',receivedBytes=0;
+  try {
+    while(true){
+      const {value,done}=await guard.wait(reader.read());
+      if(done)break;
+      if(value?.byteLength){
+        guard.onActivity();
+        receivedBytes+=value.byteLength;
+        reportResponseProgress(onProgress,receivedBytes,startedAt);
+      }
+      text+=decoder.decode(value,{stream:true});
+    }
+    return text+decoder.decode();
+  }catch(error){
+    await reader.cancel(error).catch(()=>{});
+    throw error;
+  }finally{
+    reader.releaseLock();
+  }
+}
+
+async function parseResponse(response, effort='default', guard=null, onProgress, startedAt=Date.now()) {
+  const text = await readResponseText(response,guard,onProgress,startedAt);
   let body;
   try {
     body = text ? JSON.parse(text) : {};
@@ -87,11 +118,11 @@ function completionResult(body) {
   return {text:messageText(message.content),usage:body.usage||null,raw:body};
 }
 
-async function parseStream(response) {
+async function parseStream(response, guard=null, onProgress, startedAt=Date.now()) {
   if (!response.body?.getReader) throw new Error('模型服务未返回可读取的流式响应。');
   const reader=response.body.getReader();
   const decoder=new TextDecoder();
-  let buffer='', dataLines=[], text='', usage=null, finishReason=null, done=false;
+  let buffer='', dataLines=[], text='', usage=null, finishReason=null, done=false, receivedBytes=0;
   function dispatch() {
     if (!dataLines.length) return;
     const raw=dataLines.join('\n');
@@ -114,8 +145,13 @@ async function parseStream(response) {
   }
   try{
     while(!done){
-      const {value,done:ended}=await reader.read();
+      const {value,done:ended}=guard?await guard.wait(reader.read()):await reader.read();
       if(ended)break;
+      if(value?.byteLength){
+        guard?.onActivity();
+        receivedBytes+=value.byteLength;
+        reportResponseProgress(onProgress,receivedBytes,startedAt);
+      }
       buffer+=decoder.decode(value,{stream:true});
       let newline;
       while((newline=buffer.indexOf('\n'))>=0){
@@ -128,6 +164,9 @@ async function parseStream(response) {
       if(buffer)line(buffer);
       dispatch();
     }
+  }catch(error){
+    await reader.cancel(error).catch(()=>{});
+    throw error;
   }finally{
     if(done) await reader.cancel().catch(()=>{});
     reader.releaseLock();
@@ -137,26 +176,36 @@ async function parseStream(response) {
   return {text,usage,raw:null};
 }
 
-async function chatCompletion({ baseUrl, apiKey, model, messages, temperature, maxTokens, signal, thinking, effort='default', stream=true }) {
+async function chatCompletion({ baseUrl, apiKey, model, messages, temperature, maxTokens, signal, thinking, effort='default', stream=true, requestChars=0, onProgress }) {
   if (!baseUrl) throw new Error('请填写 Base URL。');
   if (!model) throw new Error('请先选择模型。');
-  const response = await fetch(completionsUrl(baseUrl), {
-    method: 'POST',
-    headers: {...authHeaders(apiKey),Accept:stream?'text/event-stream':'application/json'}, redirect: 'error',
-    body: JSON.stringify({
-      model,
-      messages,
-      ...parameters(thinking,effort),
-      temperature,
-      max_tokens: maxTokens,
-      stream: stream === true,
-    }),
-    signal: AbortSignal.any([AbortSignal.timeout(['high','xhigh','max'].includes(effort)?600000:180000), ...(signal ? [signal] : [])]),
-  });
-  if(stream && response.ok && response.headers.get('content-type')?.toLowerCase().includes('text/event-stream'))
-    return parseStream(response);
-  const body = await parseResponse(response,effort);
-  return completionResult(body);
+  const startedAt=Date.now();
+  const guard=createRequestGuard({effort,signal,requestChars});
+  try {
+    const response = await guard.wait(fetch(completionsUrl(baseUrl), {
+      method: 'POST',
+      headers: {...authHeaders(apiKey),Accept:stream?'text/event-stream':'application/json'}, redirect: 'error',
+      body: JSON.stringify({
+        model,
+        messages,
+        ...parameters(thinking,effort),
+        temperature,
+        max_tokens: maxTokens,
+        stream: stream === true,
+      }),
+      signal: guard.signal,
+    }));
+    guard.onResponse();
+    if(stream && response.ok && response.headers.get('content-type')?.toLowerCase().includes('text/event-stream'))
+      return await parseStream(response,guard,onProgress,startedAt);
+    const body = await parseResponse(response,effort,guard,onProgress,startedAt);
+    return completionResult(body);
+  }catch(error){
+    if(guard.signal.aborted)throw guard.signal.reason||error;
+    throw error;
+  }finally{
+    guard.dispose();
+  }
 }
 
 function extractJson(text) {

@@ -5,6 +5,7 @@ const http=require('node:http');
 const assert=require('node:assert/strict');
 const {pathToFileURL}=require('node:url');
 const {randomUUID}=require('node:crypto');
+const {inventoryBatches}=require('../src/core/evidence');
 
 const fixture=fs.mkdtempSync(path.join(require('os').tmpdir(),'crs-ui-'));
 const data=path.join(fixture,'sandbox');
@@ -176,7 +177,10 @@ async function main(){
     const inventoryCheckpoint=interrupted.checkpoints.inventory;
     assert(inventoryCheckpoint);
     assert.equal(Object.keys(inventoryCheckpoint.completed).length,2);
-    assert.equal(inventoryCheckpoint.total,4);
+    const expectedOcrTasks=interrupted.materials.filter(material=>!material.duplicateOf)
+      .reduce((total,material)=>total+Math.ceil((material.ocrPages||[]).length/3),0);
+    const expectedInventoryRequests=expectedOcrTasks+inventoryBatches(interrupted.materials).length;
+    assert.equal(inventoryCheckpoint.total,expectedInventoryRequests);
     assert.match(inventoryCheckpoint.pending.failure,/结果未知/);
     assert.equal(interrupted.stages.inventory,undefined);
     assert.equal(interrupted.usage.filter(item=>item.stage==='inventory').length,2);
@@ -213,14 +217,14 @@ async function main(){
     const result=project();
     assert.equal(result.questions.length,3);
     assert.deepEqual(result.checkpoints,{});
-    assert.equal(result.usage.filter(item=>item.stage==='inventory').length,4);
+    assert.equal(result.usage.filter(item=>item.stage==='inventory').length,expectedInventoryRequests);
     const mappedRequests=requests.filter(r=>r.model==='deepseek-v4-pro').length;
     assert.deepEqual(result.stages.crosswalk.cacheUsage,{reportedRequests:mappedRequests,unreportedRequests:0,
       inputTokens:40*mappedRequests,cacheHitTokens:10*mappedRequests});
     const log=await win.innerText('#log');
     assert.match(log,/断点已保存 \d+ \/ \d+ · 输入缓存命中 25\.0% · 10 \/ 40 token/);
     assert.match(log,/已完成考点与课件映射 · 阶段汇总 · 输入缓存命中 25\.0%/);
-    assert.match(log,/已完成扫描识别与逐题提取 · 阶段汇总 · 输入缓存未上报（4 个请求）/);
+    assert.match(log,/已完成扫描识别与逐题提取 · 阶段汇总 · 输入缓存未上报（\d+ 个请求）/);
     assert.deepEqual(result.topics[0].coverage,{exam:2,homework:1,papers:2});
     assert(requests.some(r=>r.model==='gpt-5.4'&&r.images));
     assert(requests.some(r=>r.model==='deepseek-v4-pro'&&r.text.includes(vision)));

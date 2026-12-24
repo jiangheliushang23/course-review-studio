@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { fingerprint, countCompleted, checkpointMatches, summarizeCheckpoints } = require('../src/core/checkpoints');
+const { fingerprint, countCompleted, checkpointMatches, upgradeInventoryCheckpoint, summarizeCheckpoints } = require('../src/core/checkpoints');
 
 test('checkpoint fingerprints are stable by key order and change with inputs or configuration', () => {
   const input = { source: { fileHash: 'abc', batch: 2 }, model: { id: 'model-a', effort: 'low' } };
@@ -35,4 +35,17 @@ test('checkpoint matching rejects changed fingerprints and summaries omit finger
   });
   assert.equal(JSON.stringify(summary).includes('private-fingerprint'), false);
   assert.equal(JSON.stringify(summary).includes('material text'), false);
+});
+
+test('inventory checkpoint upgrade keeps OCR progress and drops old text batches',()=>{
+  const checkpoint={version:1,fingerprint:'old',total:4,completed:{
+    'ocr:m0001:1,2':{data:{pages:[{pageNumber:1,text:'已转录'}]}},
+    'inventory:m0001':{data:{questions:[{summary:'旧批次结果'}]}},
+    'inventory:m0001,m0002':{data:{questions:[]}},
+  },pending:{unitId:'inventory:m0001',label:'旧逐题批次',attempt:2}};
+  const upgraded=upgradeInventoryCheckpoint(checkpoint,'new');
+  assert.equal(upgraded.fingerprint,'new');
+  assert.deepEqual(Object.keys(upgraded.completed),['ocr:m0001:1,2']);
+  assert.equal(upgraded.total,1);
+  assert.equal(upgraded.pending,checkpoint.pending);
 });
