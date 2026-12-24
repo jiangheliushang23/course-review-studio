@@ -1,10 +1,10 @@
-# 课程复习 Studio · Windows x64 个人版 v0.4.0
+# 课程复习 Studio · Windows x64 个人版 v0.4.1
 
 把往年题、老师课件和平时作业整理成可搜索的离线 HTML。可以先打开 [通信原理自拟示例](示例/通信原理/output/通信原理示例.html)，查看公式、逐题出处和折叠解答。这份手工构造的样例只演示排版与导航。
 
 ## 第一次使用
 
-1. 双击 `dist-v0.4.0/win-unpacked/课程复习 Studio.exe`，保留同目录的其他文件。也可以运行 `dist-v0.4.0/课程复习 Studio-0.4.0-Setup.exe` 安装。个人构建没有数字签名。
+1. 双击 `dist-v0.4.1/win-unpacked/课程复习 Studio.exe`，保留同目录的其他文件。也可以运行 `dist-v0.4.1/课程复习 Studio-0.4.1-Setup.exe` 安装。个人构建没有数字签名。
 2. 新建服务，填入服务名称、Base URL 和自己的 API Key。地址要包含服务要求的前缀，例如 `https://api.example.com/v1`。远程地址要求 HTTPS，本机支持 `http://127.0.0.1:端口/v1`。本机服务可以不填密钥。
 3. 点「获取模型」自动保存并请求 `GET /models`。没有模型列表时，输入模型 ID，点击旁边的加号。接口需要支持 `POST /chat/completions` 和 JSON 文本。默认通过 OpenAI 兼容的 SSE 流式回复。需要多个服务时重复新建。
 4. 选择默认模型和思考强度，按需给三个 AI 阶段指定不同的服务、模型和强度。扫描件和图片需要在「扫描识别与逐题提取」选择支持 image_url 的视觉模型。
@@ -21,6 +21,12 @@
 ## 模型服务选项
 
 每项模型服务都默认勾选「默认流式传输」，生成请求会发送 `stream: true` 并逐段读取 SSE 内容。设置按服务分别保存，旧版服务配置没有该字段时也默认为开启。若服务不支持 SSE，可取消勾选，使用普通 JSON 回复。收到 JSON 而非 SSE 的兼容网关也会自动按 JSON 解析。切换模式不会更改项目资料或 API Key。
+
+### 输入缓存
+
+课件映射把固定规则和课件原文放在考点清单前面。同一批课件需要匹配多组考点时，请求连续串行发送，方便 DeepSeek 复用相同的前缀。沿用原有分批边界和请求数量。只有一组考点时，单次课件映射没有这类重复请求。是否命中由服务端决定。
+
+运行记录会显示单次和阶段汇总的「输入缓存命中」。命中率按已上报的输入 token 加权，未上报的请求会另计。DeepSeek 的命中与未命中字段和兼容接口的 `prompt_tokens_details.cached_tokens` 都能识别。统计覆盖通过校验并保存的请求，失败或结果未知的请求可能仍产生服务端费用。用量会随项目保存，续跑时已保存的请求只统计一次。有效的 v0.4.0 断点可以继续使用，旧请求缺失的缓存数据会计入「未上报」。
 
 ## 怎么选思考强度
 
@@ -90,4 +96,4 @@ node scripts/desktop-test.js ".\dist\win-unpacked\课程复习 Studio.exe"
 
 桌面测试使用临时目录、本地模拟服务和 Edge 离线模式。若 NSIS 下载超时，可运行 `./scripts/prepare-build.ps1` 下载并校验本地工具后重试。仅生成免安装目录时可用 `pnpm run pack:win`。
 
-如果已有应用进程占用 `dist/win-unpacked`，可把构建输出写到其他目录，例如 PowerShell 中运行 `$env:CRS_DIST_DIR='dist-v0.4.0'; pnpm run dist; Remove-Item Env:CRS_DIST_DIR`。
+如果已有应用进程占用 `dist/win-unpacked`，可在 PowerShell 中先运行 `$env:CRS_DIST_DIR='dist-v0.4.1'`，再运行 `pnpm run dist`。构建结束后可运行 `Remove-Item Env:CRS_DIST_DIR` 恢复默认目录。

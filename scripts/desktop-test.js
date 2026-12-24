@@ -68,14 +68,16 @@ const server=http.createServer(async(req,res)=>{
   }else{
     result={routes:{t001:{read:'先看带宽定义',basic:'作业一.1',integrated:'真题一.1',selfCheck:'信噪比采用什么单位？',answer:'代入 $C=B\\log_2(1+S/N)$，检查带宽单位。',pitfall:'先把 dB 转为线性值。',reason:'需要综合运用多个条件。'}}};
   }
-  const completion={choices:[{message:{content:JSON.stringify(result)}}],usage:{total_tokens:50}};
+  const usage=model==='deepseek-v4-pro'?{total_tokens:50,prompt_tokens:40,prompt_cache_hit_tokens:10,prompt_cache_miss_tokens:30}:{total_tokens:50};
+  const completion={choices:[{message:{content:JSON.stringify(result)}}],usage};
   if(stream){
     res.setHeader('Content-Type','text/event-stream');
     const content=completion.choices[0].message.content;
     const split=Math.ceil(content.length/2);
     res.write('data: '+JSON.stringify({choices:[{delta:{role:'assistant'}}]})+'\n\n');
     res.write('data: '+JSON.stringify({choices:[{delta:{content:content.slice(0,split)}}]})+'\n\n');
-    res.write('data: '+JSON.stringify({choices:[{delta:{content:content.slice(split)},finish_reason:'stop'}],usage:completion.usage})+'\n\n');
+    res.write('data: '+JSON.stringify({choices:[{delta:{content:content.slice(split)},finish_reason:'stop'}]})+'\n\n');
+    res.write('data: '+JSON.stringify({choices:[],usage})+'\n\n');
     res.end('data: [DONE]\n\n');
   }else reply(completion);
 });
@@ -212,6 +214,13 @@ async function main(){
     assert.equal(result.questions.length,3);
     assert.deepEqual(result.checkpoints,{});
     assert.equal(result.usage.filter(item=>item.stage==='inventory').length,4);
+    const mappedRequests=requests.filter(r=>r.model==='deepseek-v4-pro').length;
+    assert.deepEqual(result.stages.crosswalk.cacheUsage,{reportedRequests:mappedRequests,unreportedRequests:0,
+      inputTokens:40*mappedRequests,cacheHitTokens:10*mappedRequests});
+    const log=await win.innerText('#log');
+    assert.match(log,/断点已保存 \d+ \/ \d+ · 输入缓存命中 25\.0% · 10 \/ 40 token/);
+    assert.match(log,/已完成考点与课件映射 · 阶段汇总 · 输入缓存命中 25\.0%/);
+    assert.match(log,/已完成扫描识别与逐题提取 · 阶段汇总 · 输入缓存未上报（4 个请求）/);
     assert.deepEqual(result.topics[0].coverage,{exam:2,homework:1,papers:2});
     assert(requests.some(r=>r.model==='gpt-5.4'&&r.images));
     assert(requests.some(r=>r.model==='deepseek-v4-pro'&&r.text.includes(vision)));

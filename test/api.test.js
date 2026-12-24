@@ -24,15 +24,19 @@ test('parses strict JSON and fenced JSON', () => {
   assert.throws(() => extractJson('no json'), /有效 JSON/);
 });
 
-test('requests and parses OpenAI-compatible server-sent streaming chunks', async () => {
+test('parses a final usage-only chunk in a DeepSeek SSE response', async () => {
   const originalFetch=global.fetch;
+  const usage={total_tokens:12,prompt_tokens:8,prompt_cache_hit_tokens:5,prompt_cache_miss_tokens:3};
   const events=[
     {choices:[{delta:{role:'assistant'}}]},
     {choices:[{delta:{content:'{"ok":'}}]},
-    {choices:[{delta:{content:'true}'},finish_reason:'stop'}],usage:{total_tokens:12}},
+    {choices:[{delta:{content:'true}'},finish_reason:'stop'}],usage:null},
+    {choices:[],usage},
   ].map(row=>'data: '+JSON.stringify(row)+'\r\n\r\n').join('')+'data: [DONE]\n\n';
   global.fetch=async(_url,options)=>{
-    assert.equal(JSON.parse(options.body).stream,true);
+    const request=JSON.parse(options.body);
+    assert.equal(request.stream,true);
+    assert.equal(request.stream_options,undefined);
     assert.equal(options.headers.Accept,'text/event-stream');
     const bytes=new TextEncoder().encode(events);
     let offset=0;
@@ -45,23 +49,25 @@ test('requests and parses OpenAI-compatible server-sent streaming chunks', async
     }),{headers:{'Content-Type':'text/event-stream'}});
   };
   try{
-    const response=await chatCompletion({baseUrl:'https://example.test/v1',model:'stream-model',messages:[]});
+    const response=await chatCompletion({baseUrl:'https://api.deepseek.com/v1',model:'deepseek-flash',messages:[]});
     assert.equal(response.text,'{"ok":true}');
-    assert.deepEqual(response.usage,{total_tokens:12});
+    assert.deepEqual(response.usage,usage);
   }finally{global.fetch=originalFetch;}
 });
 
 test('keeps non-streaming mode available and accepts gateways that return JSON', async () => {
   const originalFetch=global.fetch;
+  const usage={total_tokens:50,prompt_tokens:40,prompt_tokens_details:{cached_tokens:20}};
   let mode;
   global.fetch=async(_url,options)=>{
     mode=JSON.parse(options.body).stream;
-    return Response.json({choices:[{message:{content:'{"ok":true}'}}]});
+    return Response.json({choices:[{message:{content:'{"ok":true}'}}],usage});
   };
   try{
     const response=await chatCompletion({baseUrl:'https://example.test/v1',model:'plain-model',messages:[],stream:false});
     assert.equal(mode,false);
     assert.equal(response.text,'{"ok":true}');
+    assert.deepEqual(response.usage,usage);
   }finally{global.fetch=originalFetch;}
 });
 
