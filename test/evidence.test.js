@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const AdmZip = require('adm-zip');
-const { evidence, materialBatches, inventoryBatches } = require('../src/core/evidence');
+const { evidence, materialBatches, inventoryBatches, questionCoverage, normalizePaperHeading, ensurePaperIdentities, mergeInventory } = require('../src/core/evidence');
 const { extractMaterials } = require('../src/core/extractor');
 const profiles = require('../src/core/profiles');
 const { renderReviewHtml } = require('../src/core/html');
@@ -92,6 +92,77 @@ test('inventory batches split homework by question count and retain generic batc
   assert.match(batches[1].label,/2 题/);
   assert.match(batches[2].label,/1 题/);
   assert(batches.every(batch=>batch.text.length<=1000));
+});
+
+test('normalizes equivalent paper headings into one identity',()=>{
+  assert.equal(normalizePaperHeading('2024–2025 学年第 2 学期'),normalizePaperHeading('2024-2025学年第2学期'));
+  const body=['一、选择题','1．求带宽为 3 kHz 的信道容量。','2．说明信噪比的含义。'].join('\n');
+  const exam={id:'m0001',name:'试卷合集.txt',relativePath:'试卷合集.txt',categoryGuess:'exam',text:[
+    '2024–2025 学年第 2 学期',body,'2024-2025学年第2学期',body,
+  ].join('\n')};
+  const batches=inventoryBatches([exam],2000,15);
+  assert.equal(batches.length,2);
+  assert.equal(new Set(batches.map(batch=>batch.paperIdentity)).size,1);
+  assert.equal(new Set(batches.map(batch=>batch.paperIndex)).size,2);
+});
+
+test('same paper identity survives question batching and split files while different years stay separate',()=>{
+  const long='条件'.repeat(600);
+  const make=(id,title,body)=>({id,name:id+'.txt',relativePath:id+'.txt',categoryGuess:'exam',text:[title,'一、计算题','1．'+body].join('\n')});
+  const first=make('m0001','2024–2025 学年第 2 学期',long);
+  const same=make('m0002','2024-2025学年第2学期',long);
+  const other=make('m0003','2023–2024 学年第 2 学期',long);
+  const batches=inventoryBatches([first],500,15);
+  assert(batches.length>1);
+  assert.equal(new Set(batches.map(batch=>batch.paperIdentity)).size,1);
+  const firstIdentity=inventoryBatches([first])[0].paperIdentity;
+  const sameIdentity=inventoryBatches([same])[0].paperIdentity;
+  const otherIdentity=inventoryBatches([other])[0].paperIdentity;
+  assert.equal(firstIdentity,sameIdentity);
+  assert.notEqual(firstIdentity,otherIdentity);
+  const coverage=questionCoverage([
+    {materialId:first.id,paperIdentity:firstIdentity,countable:true,evidenceType:'text'},
+    {materialId:same.id,paperIdentity:sameIdentity,countable:true,evidenceType:'text'},
+    {materialId:other.id,paperIdentity:otherIdentity,countable:true,evidenceType:'text'},
+  ],[]);
+  assert.equal(coverage.papers,2);
+  assert.equal(coverage.weightedPapers,2);
+});
+
+test('missing paper headings fall back to material identity',()=>{
+  const make=id=>({id,name:id+'.txt',relativePath:id+'.txt',categoryGuess:'exam',text:'一、计算题\n1．同一题干'});
+  const batches=inventoryBatches([make('m0001'),make('m0002')]);
+  assert.equal(batches.length,2);
+  assert.notEqual(batches[0].paperIdentity,batches[1].paperIdentity);
+  assert(batches.every(batch=>batch.paperIdentitySource==='material-fallback'));
+});
+
+test('legacy questions receive identities without re-running model extraction',()=>{
+  const first=['2024–2025 学年第 2 学期','一、简答题','1．解释香农公式的适用条件。'].join('\n');
+  const second=['2023–2024 学年第 2 学期','一、简答题','1．说明信噪比的含义。'].join('\n');
+  const material={id:'m0001',relativePath:'历年题.txt',categoryGuess:'exam',text:first+'\n'+second};
+  const state={materials:[material],questions:[
+    {materialId:'m0001',category:'exam',questionLabel:'一.1',summary:'解释香农公式的适用条件',quote:'解释香农公式的适用条件。'},
+    {materialId:'m0001',category:'exam',questionLabel:'一.1',summary:'说明信噪比的含义',quote:'说明信噪比的含义。'},
+  ]};
+  ensurePaperIdentities(state);
+  assert.notEqual(state.questions[0].paperIdentity,state.questions[1].paperIdentity);
+  assert.match(state.questions[0].paperHeading,/2024/);
+  assert.match(state.questions[1].paperHeading,/2023/);
+});
+
+test('inventory batch identity is persisted on extracted questions',()=>{
+  const material={id:'m0001',name:'历年题.txt',relativePath:'历年题.txt',extension:'.txt',categoryGuess:'exam',
+    text:['2024–2025 学年第 2 学期','一、简答题','1．解释香农公式的适用条件。'].join('\n')};
+  const batch=inventoryBatches([material])[0];
+  const state={materials:[material],notes:[]};
+  mergeInventory([{data:{questions:[{materialId:'m0001',category:'exam',questionLabel:'一.1',location:'正文',
+    summary:'解释香农公式的适用条件。',quote:'解释香农公式的适用条件。',topicNames:['香农公式'],status:'已核实'}],
+    topics:[{name:'香农公式'}],notes:[]},ids:batch.ids,paperIdentity:batch.paperIdentity,paperHeading:batch.paperHeading,
+    paperIdentitySource:batch.paperIdentitySource,paperIdentityConfidence:batch.paperIdentityConfidence,paperIndex:batch.paperIndex}],state);
+  assert.equal(state.questions.length,1);
+  assert.equal(state.questions[0].paperIdentity,batch.paperIdentity);
+  assert.equal(state.questions[0].paperIdentitySource,'heading');
 });
 
 test('moving a saved service to another origin requires a new key',async t=>{

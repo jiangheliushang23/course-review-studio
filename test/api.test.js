@@ -71,6 +71,63 @@ test('keeps non-streaming mode available and accepts gateways that return JSON',
   }finally{global.fetch=originalFetch;}
 });
 
+test('surfaces structured HTTP errors and identifies context-limit failures', async () => {
+  const originalFetch=global.fetch;
+  global.fetch=async()=>new Response(JSON.stringify({error:{message:'maximum context length exceeded',code:'context_length_exceeded'}}),{
+    status:500,headers:{'Content-Type':'application/json','x-request-id':'req-context-1'},
+  });
+  try {
+    await assert.rejects(
+      chatCompletion({baseUrl:'https://example.test/v1',model:'context-model',messages:[],stream:false}),
+      error=>{
+        assert.equal(error.code,'CONTEXT_LIMIT');
+        assert.equal(error.status,500);
+        assert.equal(error.providerCode,'context_length_exceeded');
+        assert.equal(error.requestId,'req-context-1');
+        assert.match(error.message,/最大上下文|上下文限制/);
+        assert.match(error.message,/maximum context length exceeded/);
+        return true;
+      },
+    );
+  } finally { global.fetch=originalFetch; }
+});
+
+test('keeps plain-text HTTP error bodies useful without leaking bearer tokens', async () => {
+  const originalFetch=global.fetch;
+  global.fetch=async()=>new Response('upstream failed for authorization: Bearer super-secret-token',{
+    status:500,headers:{'Content-Type':'text/plain'},
+  });
+  try {
+    await assert.rejects(
+      chatCompletion({baseUrl:'https://example.test/v1',model:'plain-error',messages:[],stream:false}),
+      error=>{
+        assert.equal(error.code,'MODEL_HTTP_ERROR');
+        assert.match(error.message,/upstream failed/);
+        assert.doesNotMatch(error.message,/super-secret-token/);
+        return true;
+      },
+    );
+  } finally { global.fetch=originalFetch; }
+});
+
+test('surfaces structured errors sent inside a successful SSE stream', async () => {
+  const originalFetch=global.fetch;
+  const events='data: '+JSON.stringify({error:{message:'prompt is too long',type:'context_length_exceeded'}})+'\n\n';
+  global.fetch=async()=>new Response(events,{status:200,headers:{'Content-Type':'text/event-stream'}});
+  try {
+    await assert.rejects(
+      chatCompletion({baseUrl:'https://example.test/v1',model:'stream-error',messages:[]}),
+      error=>{
+        assert.equal(error.code,'CONTEXT_LIMIT');
+        assert.equal(error.name,'ModelStreamError');
+        assert.match(error.message,/流式错误/);
+        assert.match(error.message,/prompt is too long/);
+        return true;
+      },
+    );
+  } finally { global.fetch=originalFetch; }
+});
+
 test('encrypts API keys before writing profile metadata', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'crs-profile-test-'));
   const app = { getPath: () => root };

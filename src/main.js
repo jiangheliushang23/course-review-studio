@@ -4,18 +4,22 @@ const fs = require('fs');
 const profiles = require('./core/profiles');
 const { modelCatalog } = require('./core/llm');
 const { labels, formats, budgets } = require('./core/thinking');
-const { STAGES, loadState, runAll, runStage } = require('./core/pipeline');
-const { renderTabletHtml } = require('./core/html');
+const { STAGES, loadState, refreshState, runAll, runStage, exportTablet } = require('./core/pipeline');
 const { summarizeCheckpoints } = require('./core/checkpoints');
 
 let mainWindow;
 let task;
-function projectInfo(outputDir) {
-  const state=loadState(outputDir);
+let sourceCheck=Promise.resolve();
+async function projectInfo(outputDir, checkSources = !task) {
+  let state;
+  if (checkSources) {
+    sourceCheck=sourceCheck.catch(()=>{}).then(()=>refreshState(outputDir));
+    state=await sourceCheck;
+  } else state=loadState(outputDir);
   if (!state || state.version!==2) return null;
-  const {sourcePaths, categories, courseName, stages, modelSelections, outputPath}=state;
+  const {sourcePaths, categories, courseName, stages, modelSelections, outputPath, sourceStatus}=state;
   const counts = { questions:state.questions.length, topics:state.topics.length, notes:state.notes.length };
-  return {sourcePaths, categories, courseName, stages, modelSelections, checkpoints:summarizeCheckpoints(state.checkpoints), counts, outputDir,
+  return {sourcePaths, categories, courseName, stages, modelSelections, sourceStatus, checkpoints:summarizeCheckpoints(state.checkpoints), counts, outputDir,
     outputPath:outputPath && path.dirname(outputPath)===outputDir && fs.existsSync(outputPath)?outputPath:''};
 }
 async function run(event,input,all) {
@@ -24,6 +28,7 @@ async function run(event,input,all) {
   const args={...input,app,safeStorage,signal:task.signal};
   const progress=p=>{if (!event.sender.isDestroyed()) event.sender.send('pipeline:progress',p);};
   try {
+    await sourceCheck.catch(()=>{});
     if (all) await runAll(args,progress);
     else await runStage(args,input.stageId,progress);
     return projectInfo(args.outputDir);
@@ -132,15 +137,13 @@ function registerIpc() {
   });
 
   ipcMain.handle('html:exportTablet', async (_event, sourcePath) => {
-    if (!sourcePath || !path.isAbsolute(sourcePath) || path.extname(sourcePath).toLowerCase()!=='.html' || !fs.existsSync(sourcePath)) {
-      throw new Error('请先生成普通 HTML 复习指南。');
+    if (task) throw new Error('上一次运行还未结束。');
+    task=new AbortController();
+    try {
+      await sourceCheck.catch(()=>{});
+      return await exportTablet(sourcePath,{signal:task.signal});
     }
-    const outputDir=path.dirname(sourcePath);
-    const state=loadState(outputDir);
-    if (!state || state.version!==2 || path.resolve(state.outputPath||'')!==path.resolve(sourcePath) || !state.stages?.html) {
-      throw new Error('项目记录与 HTML 不匹配，请重新生成普通 HTML 后再导出。');
-    }
-    return renderTabletHtml(state,outputDir,(state.courseName||'课程')+'平板离线版.html');
+    finally { task=null; }
   });
 }
 

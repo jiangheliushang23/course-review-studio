@@ -21,8 +21,10 @@ let failSecondInventoryRequest=true;
 let failedInventoryText='';
 const exam='求带宽为 3 kHz 的信道容量';
 const homework='计算理想信道可传输速率';
+const updatedHomework='分析理想信道可传输速率';
 const mapping='香农公式给出了信道容量上界';
 const vision='这是扫描得到的课件';
+const scannedExam='计算扫描试卷给定条件下的信道容量';
 const server=http.createServer(async(req,res)=>{
   const reply=payload=>{res.setHeader('Content-Type','application/json');res.end(JSON.stringify(payload));};
   if(req.headers.authorization!=='Bearer '+secret){res.statusCode=401;return reply({});}
@@ -50,12 +52,14 @@ const server=http.createServer(async(req,res)=>{
   const name='信道容量';
   const topic={name,masteryTarget:'根据带宽与信噪比计算容量'};
   let result;
-  if(Array.isArray(body))result={pages:[{pageNumber:1,text:vision}]};
+  if(Array.isArray(body))result={pages:text.match(/第 ([\d、]+) 页$/)[1].split('、').map(number=>({pageNumber:Number(number),
+    text:text.includes('往年题扫描.png')?'1. '+scannedExam:vision,quality:'clear',issues:[]}))};
   else if(model==='gpt-5.4'){
     const questions=[];
-    for(const [_,materialId,category] of text.matchAll(/【资料 (m\d+)】\n[^\n]*\n类别 (exam|homework)/g)){
-      const quote=category==='exam'?exam:homework;
-      const q={materialId,category,questionLabel:'一.1',summary:quote,location:'第 1 页',topicNames:[name],quote,status:'已核实'};
+    for(const [_,materialId,fileName,category] of text.matchAll(/【资料 (m\d+)】\n([^\n]*)\n类别 (exam|homework)/g)){
+      const ocr=fileName.includes('往年题扫描.png');
+      const quote=ocr?scannedExam:category==='exam'?exam:text.includes(updatedHomework)?updatedHomework:homework;
+      const q={materialId,category,questionLabel:'一.1',summary:quote,location:'第 1 页',topicNames:[name],quote,status:ocr?'OCR 匹配':'已核实'};
       questions.push(q,q);
     }
     result={questions,topics:[topic]};
@@ -123,12 +127,15 @@ async function main(){
     put('老师课件.md','课件内容'.repeat(7300)+mapping);
     const pdf=await app.evaluate(async({BrowserWindow})=>{
       const w=new BrowserWindow({show:false});
-      await w.loadURL('data:text/html,<h1>scan</h1>');
+      await w.loadURL('data:text/html,'+encodeURIComponent('<h1>scan 1</h1><div style="break-before:page">'+
+        'The second page contains readable native PDF text and should preserve its original page number.</div>'+
+        '<h1 style="break-before:page">scan 3</h1>'));
       const pdf=await w.webContents.printToPDF({});
       w.destroy();
       return pdf.toString('base64');
     });
     put('课件扫描.pdf',Buffer.from(pdf,'base64'));
+    put('往年题扫描.png',Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/F2kAAAAASUVORK5CYII=','base64'));
     const profile=async(name,prefix)=>{
       await win.fill('#profileName',name);await win.fill('#baseUrl',url+prefix);await win.fill('#apiKey',secret);
     };
@@ -160,6 +167,7 @@ async function main(){
     await win.selectOption('[data-effort=practice]','high');
     await win.setViewportSize({width:940,height:640});
     assert(await win.evaluate(()=>[...document.querySelectorAll('.step,.workspace,aside')].every(e=>e.scrollWidth<=e.clientWidth+1)));
+    assert(await win.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await win.screenshot({path:path.join(qa,'thinking-small.png'),scale:'css'});
     await win.setViewportSize({width:1250,height:850});
     assert(!fs.readFileSync(path.join(data,'profiles.json'),'utf8').includes(secret));
@@ -176,14 +184,14 @@ async function main(){
     const interrupted=project();
     const inventoryCheckpoint=interrupted.checkpoints.inventory;
     assert(inventoryCheckpoint);
-    assert.equal(Object.keys(inventoryCheckpoint.completed).length,2);
     const expectedOcrTasks=interrupted.materials.filter(material=>!material.duplicateOf)
       .reduce((total,material)=>total+Math.ceil((material.ocrPages||[]).length/3),0);
+    assert.equal(Object.keys(inventoryCheckpoint.completed).length,expectedOcrTasks+1);
     const expectedInventoryRequests=expectedOcrTasks+inventoryBatches(interrupted.materials).length;
     assert.equal(inventoryCheckpoint.total,expectedInventoryRequests);
     assert.match(inventoryCheckpoint.pending.failure,/结果未知/);
     assert.equal(interrupted.stages.inventory,undefined);
-    assert.equal(interrupted.usage.filter(item=>item.stage==='inventory').length,2);
+    assert.equal(interrupted.usage.filter(item=>item.stage==='inventory').length,expectedOcrTasks+1);
     assert.equal(requests.filter(r=>r.model==='gpt-5.4'&&!r.images).length,2);
     const firstInventoryText=requests.find(r=>r.model==='gpt-5.4'&&!r.images).text;
     assert.notEqual(firstInventoryText,failedInventoryText);
@@ -215,7 +223,13 @@ async function main(){
     assert.equal(requests.filter(r=>r.model==='gpt-5.4'&&!r.images&&r.text===firstInventoryText).length,1);
     assert.equal(requests.filter(r=>r.model==='gpt-5.4'&&!r.images&&r.text===failedInventoryText).length,2);
     const result=project();
-    assert.equal(result.questions.length,3);
+    assert.equal(result.questions.length,4);
+    assert.equal(result.questions.filter(q=>q.countable&&q.evidenceType==='ocr').length,1);
+    const mixedPdf=result.materials.find(material=>material.name==='课件扫描.pdf');
+    assert.equal(mixedPdf.pageCount,3);
+    assert.deepEqual(mixedPdf.ocrPages,[1,3]);
+    assert.deepEqual(mixedPdf.pages.map(page=>page.source||'text'),['ocr','text','ocr']);
+    assert.match(mixedPdf.pages[1].text,/second page contains readable native PDF text/);
     assert.deepEqual(result.checkpoints,{});
     assert.equal(result.usage.filter(item=>item.stage==='inventory').length,expectedInventoryRequests);
     const mappedRequests=requests.filter(r=>r.model==='deepseek-v4-pro').length;
@@ -225,7 +239,8 @@ async function main(){
     assert.match(log,/断点已保存 \d+ \/ \d+ · 输入缓存命中 25\.0% · 10 \/ 40 token/);
     assert.match(log,/已完成考点与课件映射 · 阶段汇总 · 输入缓存命中 25\.0%/);
     assert.match(log,/已完成扫描识别与逐题提取 · 阶段汇总 · 输入缓存未上报（\d+ 个请求）/);
-    assert.deepEqual(result.topics[0].coverage,{exam:2,homework:1,papers:2});
+    assert.deepEqual(result.topics[0].coverage,{exam:3,homework:1,papers:3,weightedExam:2.5,weightedHomework:1,
+      weightedPapers:2.5,ocrExam:1,ocrHomework:0});
     assert(requests.some(r=>r.model==='gpt-5.4'&&r.images));
     assert(requests.some(r=>r.model==='deepseek-v4-pro'&&r.text.includes(vision)));
     assert(requests.some(r=>r.model==='deepseek-v4-pro'&&r.text.includes(mapping)));
@@ -278,6 +293,7 @@ async function main(){
       const page=await browser.newPage({viewport:{width,height},offline:true});
       await page.goto(pathToFileURL(result.outputPath).href);
       await page.waitForSelector('#crosswalk');
+      assert.match(await page.locator('#ledger').innerText(),/OCR 引文匹配 · 半权计分/);
       const checks=await page.evaluate(()=>({
         width:innerWidth,overflow:document.documentElement.scrollWidth>innerWidth,
         anchors:[...document.querySelectorAll('a[href^="#"]')].filter(a=>!document.getElementById(a.hash.slice(1))).length,
@@ -311,6 +327,58 @@ async function main(){
     assert.match(await sourcePage.locator('body').innerText(),/计算理想信道可传输速率/);
     await sourcePage.close();
     await tabletPage.close();
+
+    const beforeChanges=requests.length;
+    const oldOutput=project().outputPath;
+    const sourceFile=path.join(materialDir,'作业.md');
+    const originalStat=fs.statSync(sourceFile);
+    fs.writeFileSync(sourceFile,updatedHomework);
+    fs.utimesSync(sourceFile,originalStat.atime,originalStat.mtime);
+    await closeAndWait(app);
+    ({app,win}=await launch());
+    await app.evaluate(({dialog},dir)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[dir]});},output);
+    await win.click('#restoreBtn');
+    await win.waitForFunction(()=>document.querySelector('#status-inventory').textContent==='需重跑');
+    for(const id of ['inventory','crosswalk','practice','html'])assert.equal(await win.innerText('#status-'+id),'需重跑');
+    assert(await win.isDisabled('#openOutputBtn'));
+    assert(await win.isDisabled('#exportTabletBtn'));
+    assert(await win.isDisabled('[data-id=crosswalk]'));
+    assert(await win.isEnabled('[data-id=inventory]'));
+    assert.match(await win.innerText('#summary'),/作业.md/);
+    assert.equal(requests.length,beforeChanges);
+    assert(fs.existsSync(oldOutput));
+    assert(fs.existsSync(tabletPath));
+    for(const width of [940,1250]){
+      await win.setViewportSize({width,height:850});
+      assert(await win.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      assert(await win.evaluate(()=>[...document.querySelectorAll('.step,.workspace,aside,footer')].every(e=>e.scrollWidth<=e.clientWidth+1)));
+      await win.screenshot({path:path.join(qa,'source-updates-'+width+'.png'),scale:'css'});
+    }
+    await win.click('#runAllBtn');
+    await win.waitForFunction(()=>document.querySelector('#status-inventory').textContent==='已完成');
+    assert(project().stages.inventory&&!project().stages.crosswalk);
+    assert(requests.slice(beforeChanges).some(request=>request.text.includes(updatedHomework)));
+    assert.equal(project().questions.find(question=>question.category==='homework').summary,updatedHomework);
+    await win.click('.mode-button[data-mode=all]');
+    await win.click('#runAllBtn');
+    await win.waitForSelector('#openOutputBtn:enabled',{timeout:25000});
+    const updatedOutput=project().outputPath;
+    assert.notEqual(updatedOutput,oldOutput);
+    assert(fs.existsSync(oldOutput));
+    assert.equal(project().sourceStatus,undefined);
+    const afterRebuild=requests.length;
+    fs.appendFileSync(path.join(materialDir,'老师课件.md'),'\n课件新增了补充说明。');
+    await win.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await win.waitForFunction(()=>document.querySelector('#status-crosswalk').textContent==='需重跑');
+    assert(await win.isDisabled('#openOutputBtn'));
+    assert(await win.isDisabled('#exportTabletBtn'));
+    const exportError=await win.evaluate(async source=>{
+      try {await window.courseReview.exportTablet(source);return '';}
+      catch(error){return error.message;}
+    },updatedOutput);
+    assert.match(exportError,/第一阶段/);
+    assert.equal(requests.length,afterRebuild);
+    assert(fs.existsSync(updatedOutput));
     console.log('Desktop smoke passed',requests.length,'local model requests');
   }catch(e){
     console.error('desktop test failure:',e);

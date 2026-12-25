@@ -15,7 +15,7 @@ small,#storage,.privacy,#summary,#log{font-size:12px;color:var(--muted);font-wei
 #storage i,.success{color:var(--teal)!important}
 .error{color:#b64227!important}
 aside{background:#f7f8f9;border-right:1px solid var(--line);padding:16px 20px;overflow:auto}
-main{display:grid;grid-template-rows:minmax(0,1fr) auto;min-height:0;min-width:0}
+main{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;min-height:0;min-width:0}
 .workspace{overflow:auto;padding:18px 30px 12px}
 .project{display:grid;grid-template-columns:2fr 3fr;gap:16px}
 section{margin-top:19px}
@@ -72,13 +72,13 @@ hr{border:0;border-top:1px solid var(--line);margin:21px 0 17px}
 .stage-run i{width:13px;height:13px;color:inherit}
 #log{background:#f7f8f9;height:108px;overflow:auto;padding:9px 12px;border-radius:5px;margin-top:6px;line-height:1.8;overflow-wrap:anywhere}
 footer{padding:13px 30px;border-top:1px solid var(--line)}
-#summary{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#summary{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media(max-width:1100px){
  body{grid-template-columns:276px minmax(0,1fr)}
  aside{padding:14px}
  .workspace{padding:16px 20px}
- .step,.stage-head{grid-template-columns:16px minmax(135px,1fr) 72px minmax(125px,1.15fr) 125px 64px;gap:7px}
- .step .stage-run{width:64px}
+ .step,.stage-head{grid-template-columns:16px minmax(110px,1fr) 62px minmax(100px,1.15fr) 110px 58px;gap:7px}
+ .step .stage-run{width:58px}
  .step select{padding:0 5px}
 }
 @media(max-height:810px){

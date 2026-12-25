@@ -1,3 +1,5 @@
+const crypto = require('node:crypto');
+
 const list = value => Array.isArray(value) ? value : [];
 const str = value => typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
 const clean = value => str(value).replace(/\s+/g, '').toLowerCase();
@@ -52,7 +54,102 @@ function lineRecords(text) {
 }
 
 function isPaperHeading(line) {
-  return /^(?:(?:19|20)\d{2}\s*[-–—~至]\s*(?:19|20)\d{2}(?:\s*(?:学年|年|第|[《【])|\s+[^\n]{0,24}(?:试卷|试题|考试))|未标年份附卷|第[一二三四五六七八九十\d]+套(?:试卷|试题)|(?:期中|期末)(?:考试|试卷|试题))/.test(line);
+  return /^(?:(?:19|20)\d{2}\s*[-–—~至]\s*(?:19|20)\d{2}(?:\s*(?:学年|年|第|[《【])|\s+[^\n]{0,24}(?:试卷|试题|考试))|(?:19|20)\d{2}\s*年?[^\n]{0,36}(?:期中|期末|考试|试卷|试题)|未标年份附卷|第[一二三四五六七八九十\d]+套(?:试卷|试题)|(?:期中|期末)(?:考试|试卷|试题))/.test(line);
+}
+
+function chineseNumber(value) {
+  const digits = {零:0,〇:0,一:1,二:2,两:2,三:3,四:4,五:5,六:6,七:7,八:8,九:9};
+  if (/^\d+$/.test(value)) return String(Number(value));
+  if ([...value].every(char => Object.hasOwn(digits,char)))
+    return [...value].map(char => digits[char]).join('');
+  let total=0, section=0, current=0;
+  const units={十:10,百:100,千:1000};
+  for (const char of value) {
+    if (Object.hasOwn(digits,char)) current=digits[char];
+    else if (units[char]) {
+      section+=(current||1)*units[char];
+      current=0;
+    }
+  }
+  return String(total+section+current);
+}
+
+function normalizePaperHeading(value) {
+  return str(value).normalize('NFKC').toLocaleLowerCase('zh-CN')
+    .replace(/[至到~～–—−]/g,'-')
+    .replace(/第\s*([一二三四五六七八九十百千两零〇\d]+)\s*(?=学期|套|卷|版|次|阶段)/g,
+      (_,number)=>'第'+chineseNumber(number))
+    .replace(/[\s\p{P}\p{S}]+/gu,'');
+}
+
+function paperContent(text, headingRow) {
+  const body=headingRow ? text.slice(headingRow.end) : text;
+  return body.normalize('NFKC')
+    .replace(/【(?:PDF 阅读器第 \d+ 页|OCR 第 \d+ 页|幻灯片 \d+)】/g,'')
+    .replace(/\s+/g,'').toLocaleLowerCase('zh-CN');
+}
+
+function hasStrongPaperHeading(heading) {
+  const value=str(heading);
+  return /(?:19|20)\d{2}/.test(value) && /学年|学期|期中|期末|考试|试卷|试题/.test(value);
+}
+
+function identifyPaper(material, text, paperIndex) {
+  const headingRow=lineRecords(text).find(row=>isPaperHeading(row.text));
+  const heading=headingRow?.text||'';
+  const normalizedHeading=normalizePaperHeading(heading);
+  const normalizedContent=paperContent(text,headingRow);
+  if (normalizedHeading && hasStrongPaperHeading(heading)) {
+    return {paperIndex,paperHeading:heading,paperIdentity:'paper-v2:'+normalizedHeading,
+      paperIdentitySource:'heading',paperIdentityConfidence:0.94,
+      paperSignature:crypto.createHash('sha256').update(normalizedContent,'utf8').digest('hex')};
+  }
+  if (normalizedHeading && normalizedContent.length>=12) {
+    const contentHash=crypto.createHash('sha256').update(normalizedContent,'utf8').digest('hex');
+    return {paperIndex,paperHeading:heading,paperIdentity:'paper-v2:'+normalizedHeading+':'+contentHash,
+      paperIdentitySource:'heading-content',paperIdentityConfidence:0.98,paperSignature:contentHash};
+  }
+  return {paperIndex,paperHeading:heading,paperIdentity:'material:'+material.id+':paper:'+paperIndex,
+    paperIdentitySource:'material-fallback',paperIdentityConfidence:0.5};
+}
+
+function paperDescriptors(material) {
+  if (!material || !material.text?.trim()) return [];
+  return examPapers(material.text).map((text,paperIndex)=>({...identifyPaper(material,text,paperIndex),text}));
+}
+
+function paperIdentityForQuestion(material, question) {
+  const descriptors=paperDescriptors(material);
+  if (descriptors.length===1) return descriptors[0];
+  const candidates=[question?.quote,question?.summary].map(clean).filter(value=>value.length>=6);
+  for (const quote of candidates) {
+    const matches=descriptors.filter(paper=>paperContent(paper.text,
+      lineRecords(paper.text).find(row=>isPaperHeading(row.text))).includes(quote));
+    if (matches.length===1) return matches[0];
+  }
+  return null;
+}
+
+function ensurePaperIdentities(state) {
+  const materials=new Map(list(state?.materials).map(m=>[m.id,m]));
+  for (const question of list(state?.questions)) {
+    if (question.category!=='exam') continue;
+    const material=materials.get(question.materialId);
+    const descriptor=paperIdentityForQuestion(material,question);
+    if (descriptor) {
+      question.paperIdentity=descriptor.paperIdentity;
+      question.paperHeading=descriptor.paperHeading;
+      question.paperIndex=descriptor.paperIndex;
+      question.paperIdentitySource=descriptor.paperIdentitySource;
+      question.paperIdentityConfidence=descriptor.paperIdentityConfidence;
+    } else {
+      question.paperIdentity ||= 'material:'+question.materialId;
+      question.paperIdentitySource ||= 'material-fallback';
+      question.paperIdentityConfidence ||= 0.5;
+      question.paperIndex ||= 0;
+    }
+  }
+  return state;
 }
 
 function isSectionHeading(line) {
@@ -83,18 +180,37 @@ function questionEntries(text) {
 }
 
 function contextForQuestion(text, offset) {
-  let paper='',section='';
+  let paper='',section='',page='';
   for(const row of lineRecords(text)){
     if(row.start>=offset)break;
     if(isPaperHeading(row.text))paper=row.text;
     if(isSectionHeading(row.text))section=row.text;
+    if(/^【(?:PDF 阅读器第 |幻灯片 |OCR 第 )/.test(row.text))page=row.text;
   }
-  return [...new Set([paper,section].filter(Boolean))].join('\n');
+  return [...new Set([paper,section,page].filter(Boolean))].join('\n');
+}
+
+function splitQuestionText(text, limit) {
+  const parts=[];
+  for(let start=0;start<text.length;){
+    // Continuation packets also need their source page, even when a single question exceeds the limit.
+    const marker=start?contextForQuestion(text,start).split('\n').find(line=>/^【(?:PDF 阅读器第 |幻灯片 |OCR 第 )/.test(line)):'';
+    const prefix=marker&&marker.length+1<limit?marker+'\n':'';
+    const size=Math.max(1,limit-prefix.length);
+    let end=Math.min(text.length,start+size);
+    if(end<text.length){
+      const newline=text.lastIndexOf('\n',end-1);
+      if(newline>start+size/2)end=newline+1;
+    }
+    parts.push(prefix+text.slice(start,end));
+    start=end;
+  }
+  return parts;
 }
 
 function questionGroups(text, maxQuestions, maxChars) {
   const entries=questionEntries(text);
-  if(!entries.length)return splitText(text,maxChars).map((part,index)=>({text:part,questionCount:0,continued:index>0}));
+  if(!entries.length)return splitQuestionText(text,maxChars).map((part,index)=>({text:part,questionCount:0,continued:index>0}));
   const groups=[];
   let currentText=text.slice(0,entries[0].start),currentQuestions=0;
   for(let i=0;i<entries.length;i++){
@@ -110,7 +226,7 @@ function questionGroups(text, maxQuestions, maxChars) {
     currentQuestions++;
   }
   if(currentText)groups.push({text:currentText,questionCount:currentQuestions});
-  return groups.flatMap(group=>splitText(group.text,maxChars).map((part,index)=>({
+  return groups.flatMap(group=>splitQuestionText(group.text,maxChars).map((part,index)=>({
     text:part,questionCount:index===0?group.questionCount:0,continued:index>0,
   })));
 }
@@ -133,6 +249,7 @@ function inventoryBatches(materials, limit=12500, maxQuestions=15) {
     const header=['【资料 '+material.id+'】',material.relativePath,'类别 '+material.categoryGuess,''].join('\n');
     const maxBody=Math.max(1,limit-header.length-1);
     for(const [paperIndex,paper] of papers.entries()){
+      const identity=identifyPaper(material,paper,paperIndex);
       const title=lineRecords(paper).find(row=>isPaperHeading(row.text))?.text||
         (papers.length>1?'试卷 '+(paperIndex+1):material.name||material.relativePath);
       const groups=questionGroups(paper,maxQuestions,maxBody);
@@ -142,7 +259,7 @@ function inventoryBatches(materials, limit=12500, maxQuestions=15) {
           const questionLabel=group.continued||partIndex>0?'续段':group.questionCount?`约 ${group.questionCount} 题`:'';
           packets.push({ids:new Set([material.id]),text:header+part,
             label:[title,questionLabel].filter(Boolean).join(' · '),
-            paperIndex,groupIndex,partIndex});
+            ...identity,groupIndex,partIndex});
         }
       }
     }
@@ -155,27 +272,102 @@ function pageNumber(location) {
   return Number(str(location).match(/(?:幻灯片|第|[pP](?:age)?\.?|[sS]lide)\s*(\d+)|^(\d+)\s*[页张]/)?.slice(1).find(Boolean) || 0);
 }
 
-// A model-provided reference is only verified when its quotation matches the cited page.
-function evidence(material, location, quote) {
-  if (!material || material.duplicateOf || !location || /不明|待核实|未知/.test(location)) return false;
+function ocrQuoteContext(text, offset) {
+  const body=clean(text);
+  const positions=[...questionEntries(text).map(entry=>({...entry,level:/^[(（]/.test(entry.text)?2:1})),
+    ...lineRecords(text).filter(entry=>isSectionHeading(entry.text)).map(entry=>({...entry,level:0}))]
+    .sort((a,b)=>a.start-b.start).map(entry=>({...entry,offset:clean(text.slice(0,entry.start)).length}));
+  const index=positions.findLastIndex(entry=>entry.offset<=offset);
+  if(index<0)return {text:body};
+  const entry=positions[index];
+  const next=positions.slice(index+1).find(item=>item.level<=entry.level);
+  let context=body.slice(entry.offset,next?.offset)+body.slice(0,positions[0].offset);
+  let level=entry.level;
+  for(let i=index-1;i>=0&&level>0;i--){
+    if(positions[i].level>=level)continue;
+    context+=body.slice(positions[i].offset,positions[i+1]?.offset);
+    level=positions[i].level;
+  }
+  return {text:context,number:entry.level>0?entry.text.match(/\d+/)?.[0]:undefined,
+    start:entry.level>0?entry.offset:undefined,end:next?.offset??body.length};
+}
+
+// A quotation match establishes provenance, not OCR accuracy or human verification.
+function citationEvidence(material, location, quote, questionLabel='') {
+  const result = {matched:false, type:'text', reason:''};
+  const reject = reason => ({...result, reason});
+  if (!material || material.duplicateOf) return reject('来源无效或为重复资料');
+  if (!location || /不明|待核实|未知/.test(location)) return reject('题目位置待核实');
   const number = pageNumber(location);
-  let text = material.text;
-  if (['.pptx','.ppt','.pdf'].includes(material.extension)) {
-    if (!number || number > material.pageCount || material.ocrPages?.includes(number) ||
-        material.warning?.includes('编号待核实')) return false;
-    const page = material.pages[number - 1];
+  let text = material.text, page;
+  const paged = ['.pptx','.ppt','.pdf'].includes(material.extension) || material.ocrPages?.length;
+  if (paged) {
+    const references=str(location).match(/第\s*\d+\s*页|幻灯片\s*\d+|(?:page|slide|p)\.?\s*\d+/gi)||[];
+    if (!number || number > material.pageCount || references.length>1 ||
+        /\d\s*[-–—~至、,，]\s*(?:第\s*)?\d/.test(location) || material.warning?.includes('编号待核实'))
+      return reject('页码无效或顺序待核实');
+    page = list(material.pages).find((item,i)=>(item?.pageNumber ?? i+1)===number);
+    result.type = material.ocrPages?.includes(number) || page?.source === 'ocr' ? 'ocr' : 'text';
     text = page?.text ?? page;
-  } else if (material.ocrPages?.length) return false;
+  }
   else if (material.unit === '个工作表') {
-    const sheet = material.pages.find(name => location.includes(name));
-    if (!sheet) return false;
+    const sheet = list(material.pages).find(name => location.includes(name));
+    if (!sheet) return reject('工作表位置待核实');
     text = text.split('【工作表：' + sheet + '】')[1]?.split('【工作表：')[0];
   }
-  return clean(quote).length >= 3 && clean(text).includes(clean(quote));
+  const needle = clean(quote), body = clean(text);
+  if (needle.length < (result.type === 'ocr' ? 6 : 3) || !body.includes(needle))
+    return reject('引文未匹配所引页或摘录过短');
+  if (result.type === 'ocr') {
+    if (!['clear','partial'].includes(page?.ocrQuality)) return reject('OCR 缺少可用的识别质量记录');
+    if (page.ocrIssues?.length) return reject('OCR 页面存在识别风险 · '+page.ocrIssues.join('、'));
+    if (body.indexOf(needle) !== body.lastIndexOf(needle)) return reject('OCR 引文在所引页重复，无法定位题目');
+    // Include the numbered question and shared stem, so a clean short quote cannot hide missing conditions.
+    const context=ocrQuoteContext(str(text),body.indexOf(needle));
+    if(context.start!==undefined) result.anchor=context.start;
+    if(body.indexOf(needle)+needle.length>context.end) return reject('OCR 引文跨越不同题目，需重新定位');
+    const labelNumber=str(questionLabel).match(/\d+/g)?.at(-1);
+    if(context.number && labelNumber && Number(context.number)!==Number(labelNumber))
+      return reject('OCR 引文对应题号与提取题号不一致');
+    if (hasRecognitionRisk(context.text)) return reject('OCR 同题或共享题干含无法辨认内容');
+    if (page.ocrQuality === 'partial' && !hasRecognitionRisk(body))
+      return reject('OCR 局部缺损未定位，需核对原页');
+  }
+  return {...result, matched:true};
+}
+
+const hasRecognitionRisk = value => /待核实|待确认|无法辨认|无法识别|看不清|辨认不清|字迹不清|模糊不清|(?:题干|条件|公式|文字|图示?|参数)(?:缺损|缺失|不清)|缺少(?:题干|条件|公式|文字|图示?|参数)|乱码|\[\s*(?:不清|模糊|缺字)|�|[?？]{2,}|\[(?:illegible|unclear|unreadable)\]/i.test(str(value));
+
+function evidence(material, location, quote) {
+  const result = citationEvidence(material,location,quote);
+  return result.matched && result.type === 'text';
+}
+
+const questionWeight = question => question?.countable ? (question.evidenceType === 'ocr' ? 0.5 : 1) : 0;
+
+function questionCoverage(exams, homework) {
+  exams = exams.filter(q=>questionWeight(q)>0);
+  homework = homework.filter(q=>questionWeight(q)>0);
+  const papers = new Map();
+  for (const q of exams) {
+    const identity=q.paperIdentity||q.materialId;
+    papers.set(identity,Math.max(papers.get(identity)||0,questionWeight(q)));
+  }
+  const sum = rows => rows.reduce((total,q)=>total+questionWeight(q),0);
+  return {papers:papers.size,exam:exams.length,homework:homework.length,
+    weightedPapers:[...papers.values()].reduce((total,weight)=>total+weight,0),
+    weightedExam:sum(exams),weightedHomework:sum(homework),
+    ocrExam:exams.filter(q=>q.evidenceType==='ocr').length,ocrHomework:homework.filter(q=>q.evidenceType==='ocr').length};
+}
+
+function coverageReason(coverage) {
+  const c = coverage;
+  return c.papers+' 份试卷 · 真题 '+c.exam+' 题 · 作业 '+c.homework+' 题'+
+    (c.ocrExam || c.ocrHomework ? ' · 其中 OCR 真题 '+c.ocrExam+' 题、作业 '+c.ocrHomework+' 题按半权计分' : '');
 }
 
 function mergeInventory(parts, state) {
-  const topics = new Map(), questions = new Map();
+  const topics = new Map(), questions = new Map(), questionAliases = new Map(), ocrAnchors = new Map();
   const materials = new Map(state.materials.map(m => [m.id, m]));
   const addTopic = (name, row = {}) => {
     const key = clean(name);
@@ -185,7 +377,7 @@ function mergeInventory(parts, state) {
     topic.masteryTarget ||= str(row.masteryTarget);
     topic.priorityReason ||= str(row.priorityReason);
   };
-  for (const { data, ids } of parts) {
+  for (const { data, ids, paperIdentity, paperHeading, paperIdentitySource, paperIdentityConfidence, paperIndex } of parts) {
     state.notes.push(...names(data.notes));
     for (const row of list(data.topics)) addTopic(row?.name, row);
     for (const row of list(data.questions)) {
@@ -200,19 +392,38 @@ function mergeInventory(parts, state) {
       const category = ['exam','homework'].includes(m.categoryGuess) ? m.categoryGuess :
         (['exam','homework'].includes(row.category) ? row.category : 'other');
       if (m.categoryGuess === 'other' && category !== 'other') m.categoryGuess = category;
-      const key = [m.id, category, clean(label) || clean(summary), pageNumber(location) || clean(location)].join('|');
+      const descriptor=!paperIdentity&&category==='exam'?paperIdentityForQuestion(m,row):null;
+      const identity=paperIdentity||descriptor?.paperIdentity||'material:'+m.id;
+      const labelKey = [m.id, category, identity, clean(label) || clean(summary), pageNumber(location) || clean(location)].join('|');
       const tags = names(row.topicNames);
       tags.forEach(name => addTopic(name));
-      if (questions.has(key)) {
-        const q = questions.get(key);
-        q.topicNames = names([...q.topicNames,...tags]);
-        continue;
-      }
-      const verified = category !== 'other' && label && !/待|不明/.test(label) && row.status === '已核实' &&
-        !str(row.damageNote) && row.countable !== false && evidence(m,location,row.quote);
-      questions.set(key, { id:'q'+String(questions.size+1).padStart(4,'0'), materialId:m.id,
+      const citation = citationEvidence(m,location,row.quote,label);
+      const anchorKey=citation.type==='ocr'&&citation.anchor!==undefined ? [m.id,category,pageNumber(location),'ocr',citation.anchor].join('|') : '';
+      const alias=questionAliases.get(labelKey), aliasQuestion=questions.get(alias);
+      const compatible=!aliasQuestion || citation.anchor===undefined || aliasQuestion.evidenceAnchor===undefined || aliasQuestion.evidenceAnchor===citation.anchor;
+      const key=(anchorKey&&ocrAnchors.get(anchorKey)) || (compatible&&alias) || anchorKey || labelKey;
+      questionAliases.set(labelKey,key);
+      if(anchorKey)ocrAnchors.set(anchorKey,key);
+      const exclusionReason = category === 'other' ? '资料类别待核实' :
+        !label || /待|不明/.test(label) ? '原题号待核实' :
+        !summary ? '题干为空' :
+        str(row.damageNote) || (hasRecognitionRisk(summary) ? '题干含识别缺损或待核实内容' : '') ||
+        (row.countable === false ? '模型标记不可计分' : '') ||
+        (!(citation.type === 'ocr' ? ['已核实','OCR 匹配'] : ['已核实']).includes(row.status) ? '题目识别状态待核实' : '') ||
+        (!citation.matched ? citation.reason : '');
+      const countable = !exclusionReason;
+      const previous = questions.get(key);
+      const question = { id:previous?.id || 'q'+String(questions.size+1).padStart(4,'0'), materialId:m.id,
+        paperIdentity:identity,paperHeading:str(paperHeading||descriptor?.paperHeading),
+        paperIdentitySource:paperIdentitySource||descriptor?.paperIdentitySource||'material-fallback',
+        paperIdentityConfidence:Number(paperIdentityConfidence||descriptor?.paperIdentityConfidence)||0.5,
+        paperIndex:Number.isInteger(paperIndex)?paperIndex:(descriptor?.paperIndex||0),
         questionLabel:label || '题号待核实', location, summary, category, topicNames:tags,
-        quote:str(row.quote), damageNote:str(row.damageNote), countable:!!verified, status:verified ? '已核实' : '待核实' });
+        quote:str(row.quote), damageNote:str(row.damageNote), evidenceType:citation.type, evidenceAnchor:citation.anchor, exclusionReason,
+        countable, scoreWeight:countable ? (citation.type === 'ocr' ? 0.5 : 1) : 0,
+        status:countable ? (citation.type === 'ocr' ? 'OCR 匹配' : '已核实') : '待核实' };
+      if (!previous || (!previous.countable && countable)) questions.set(key,question);
+      else if (previous.countable === countable) previous.topicNames = names([...previous.topicNames,...tags]);
     }
   }
   state.questions = [...questions.values()];
@@ -225,4 +436,6 @@ function mergeInventory(parts, state) {
   state.inventoryNotes = [...new Set(state.notes)];
 }
 
-module.exports = { list, names, str, clean, evidence, mergeInventory, materialBatches, inventoryBatches, pageNumber };
+module.exports = { list, names, str, clean, evidence, citationEvidence, questionWeight, questionCoverage, coverageReason,
+  mergeInventory, materialBatches, inventoryBatches, pageNumber, normalizePaperHeading, paperDescriptors,
+  paperIdentityForQuestion, ensurePaperIdentities };

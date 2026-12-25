@@ -9,7 +9,7 @@ h3{font-size:17px;margin:0 0 12px}
 a,summary{color:var(--accent);cursor:pointer;text-decoration:underline;text-underline-offset:3px}
 small,header p,li div{color:#576773;font-size:13px}
 header small,li small{color:var(--accent)}
-.stats{display:grid;grid-template-columns:repeat(6,1fr);background:#eff6f4;padding:14px;gap:12px;font-size:13px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));background:#eff6f4;padding:14px;gap:12px;font-size:13px}
 .offline-note{padding:10px 14px;border-left:3px solid var(--accent);background:#eff6f4}
 strong{font:600 25px 'Segoe UI',sans-serif;display:block;color:var(--accent)}
 nav,.tools{display:flex;gap:12px;flex-wrap:wrap;align-items:center;padding:10px 0}

@@ -2,7 +2,7 @@
 const api=window.courseReview;
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const modelKey='review-models';
-const state={profiles:[],sources:[],categories:{},stageSelections:{},defaultSelection:null,profileId:'',stages:[],done:{},checkpoints:{},mode:'all',running:false,tabletExporting:false,outputPath:'',activeRequest:null};
+const state={profiles:[],sources:[],categories:{},stageSelections:{},defaultSelection:null,profileId:'',stages:[],done:{},checkpoints:{},sourceStatus:null,mode:'all',running:false,tabletExporting:false,outputPath:'',activeRequest:null};
 state.defaultEffort='default';
 state.stageEfforts={};
 const current=()=>state.profiles.find(p=>p.id===state.profileId);
@@ -183,11 +183,13 @@ function refresh(){
     const checkpoint=state.checkpoints[s.id];
     const pending=checkpoint?.pending;
     const hasCheckpoint=!done&&checkpoint;
-    status.className='status'+(done?' success':pending?' warning':'');
-    status.textContent=done?'已完成':pending?'结果未知 · '+checkpoint.completed+'/'+checkpoint.total:
+    const stale=state.sourceStatus?.needsRebuild;
+    status.className='status'+(done?' success':pending||stale?' warning':'');
+    const pendingHint=pending?.failure&&pending.failure!=='请求失败，结果未知'?' · '+pending.failure:'';
+    status.textContent=done?'已完成':stale?'需重跑':pending?'结果未知 · '+checkpoint.completed+'/'+checkpoint.total+pendingHint:
       hasCheckpoint?'断点 '+checkpoint.completed+'/'+checkpoint.total:'未运行';
     status.title=done?new Date(done.completedAt).toLocaleString()+(done.model?' '+done.model.model+' · '+state.thinking.labels[done.model.effort||'default']:''):
-      pending?'上次请求可能已经计费。重试可能再次计费。'+(pending.label?' · '+pending.label:''):
+      stale?state.sourceStatus.message:pending?'上次请求可能已经计费。重试可能再次计费。'+(pending.label?' · '+pending.label:''):
       hasCheckpoint?'已成功保存的请求会跳过并继续。':'';
     const btn=$('.stage-run[data-id="'+s.id+'"]');
     btn.disabled=state.running || (i>0&&!state.done[state.stages[i-1].id]);
@@ -211,8 +213,22 @@ function busy(running,stop=false){
 function applyProject(p){
   state.done=p?.stages||{};
   state.checkpoints=p?.checkpoints||{};
+  state.sourceStatus=p?.sourceStatus||null;
   state.outputPath=p?.outputPath||'';
   refresh();
+}
+async function refreshLoadedProject(){
+  const dir=$('#outputDir').value;
+  if(state.running||state.tabletExporting||state.checkingSources||!dir||!state.sources.length)return;
+  state.checkingSources=true;
+  try{
+    const project=await api.loadState(dir);
+    if(dir!==$('#outputDir').value||state.running||!project||JSON.stringify(project.sourcePaths)!==JSON.stringify(state.sources)||
+      !state.sources.every(s=>(state.categories[s]||'auto')===(project.categories?.[s]||'auto')))return;
+    const changed=project.sourceStatus?.needsRebuild&&project.sourceStatus.message!==state.sourceStatus?.message;
+    applyProject(project);
+    if(changed)log(project.sourceStatus.message,'error');
+  }finally{state.checkingSources=false;}
 }
 function renderSources(){
   $('#sourceList').replaceChildren();
@@ -261,7 +277,9 @@ async function restore(){
   state.stageEfforts=saved.stageEfforts||{};
   state.defaultEffort=saved.defaultEffort||'default';
   applyProject(project);renderSources();renderModels();
-  mode('step');log('已打开 '+project.courseName+' · '+project.counts.topics+' 个考点','success');
+  mode('step');
+  if(project.sourceStatus?.needsRebuild)log(project.sourceStatus.message,'error');
+  else log('已打开 '+project.courseName+' · '+project.counts.topics+' 个考点','success');
 }
 function mode(value){
   state.mode=value;
@@ -269,7 +287,7 @@ function mode(value){
   refresh();
 }
 
-async function generate(stageId){
+async function generate(stageId,next=false){
   if(!state.sources.length)throw new Error('请添加课程资料。');
   const input={sourcePaths:state.sources,categories:state.categories,courseName:$('#courseName').value.trim(),
     defaultEffort:state.defaultEffort,stageEfforts:state.stageEfforts,
@@ -277,6 +295,10 @@ async function generate(stageId){
   const previous=await api.loadState(input.outputDir);
   const sameSources=previous&&JSON.stringify(previous.sourcePaths)===JSON.stringify(input.sourcePaths)&&
     state.sources.every(s=>(input.categories[s]||'auto')===(previous.categories?.[s]||'auto'));
+  if(sameSources)applyProject(previous);
+  if(next)stageId=sameSources?state.stages.find(s=>!previous.stages?.[s.id])?.id||'inventory':'inventory';
+  input.stageId=stageId;
+  if(sameSources&&previous.sourceStatus?.needsRebuild&&stageId&&stageId!=='inventory')throw new Error(previous.sourceStatus.message);
   if((!stageId||stageId==='inventory')&&previous&&(!sameSources||previous.courseName!==input.courseName)){
     if(!confirm('所选目录已有“'+previous.courseName+'”的项目数据。替换阶段记录并保留原 HTML？'))return;
     input.replaceProject=true;
@@ -316,6 +338,7 @@ async function init(){
   renderStages();renderProfile();refresh();
   setInterval(updateRequestStatus,1000);
   api.onProgress(p=>{
+    if(p.type==='sources-changed')applyProject({sourceStatus:{needsRebuild:true,message:p.message}});
     if(p.type==='stage-start')$('#status-'+p.stage).textContent='运行中';
     if(p.type==='stage-done')$('#status-'+p.stage).textContent='已完成';
     if(p.type==='checkpoint-pending')$('#status-'+p.stage).textContent='请求中 · '+p.completed+'/'+p.total;
@@ -330,7 +353,7 @@ async function init(){
     }
     if(p.type==='request-finish'&&state.activeRequest?.stage===p.stage)state.activeRequest=null;
     if(p.type==='extract')log('提取 '+p.current+' / '+p.total+' · '+p.name);
-    if(p.message)log(p.message,p.type==='warning'?'error':'');
+    if(p.message)log(p.message,['warning','sources-changed','request-error'].includes(p.type)?'error':'');
   });
   on('#saveProfileBtn',()=>save());
   on('#newProfileBtn',()=>{state.profileId='';renderProfile();$('#profileName').focus();});
@@ -373,8 +396,12 @@ async function init(){
     if(!state.running)addSources(api.getDroppedPaths(Array.from(e.dataTransfer.files))).catch(failure);
   });
   $$('.mode-button').forEach(btn=>btn.onclick=()=>mode(btn.dataset.mode));
-  on('#runAllBtn',()=>generate(state.mode==='all'?null:state.stages.find(s=>!state.done[s.id])?.id||'inventory'));
-  on('#openOutputBtn',async()=>{const error=await api.openPath(state.outputPath);if(error)throw new Error(error);});
+  on('#runAllBtn',()=>generate(null,state.mode==='step'));
+  on('#openOutputBtn',async()=>{
+    await refreshLoadedProject();
+    if(!state.outputPath)throw new Error(state.sourceStatus?.message||'请先生成 HTML 复习指南。');
+    const error=await api.openPath(state.outputPath);if(error)throw new Error(error);
+  });
   on('#exportTabletBtn',async()=>{
     if(!state.outputPath)throw new Error('请先生成普通 HTML 复习指南。');
     state.tabletExporting=true;refresh();
@@ -383,10 +410,15 @@ async function init(){
       log('平板离线版已生成 · '+tabletPath,'success');
       const error=await api.openPath(tabletPath);
       if(error)throw new Error(error);
-    }finally{state.tabletExporting=false;refresh();}
+    }finally{state.tabletExporting=false;await refreshLoadedProject();refresh();}
   });
   on('#stopBtn',async()=>{await api.stop();log('正在停止');});
   on('#clearLogBtn',()=>$('#log').replaceChildren());
+  let focusCheckTimer;
+  window.addEventListener('focus',()=>{
+    clearTimeout(focusCheckTimer);
+    focusCheckTimer=setTimeout(()=>refreshLoadedProject().catch(failure),150);
+  });
   log(state.profiles.length?'已载入 '+state.profiles.length+' 个服务':'等待配置模型服务');
   document.body.dataset.ready='true';
 }

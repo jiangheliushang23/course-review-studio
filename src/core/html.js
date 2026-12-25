@@ -2,8 +2,9 @@
 const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
+const crypto = require('node:crypto');
 const katex = require('katex');
-const { pageNumber, names } = require('./evidence');
+const { pageNumber, names, questionWeight } = require('./evidence');
 
 const esc = value => String(value ?? '').replace(/[<>&"']/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[c]));
 const labels = {exam:'往年题',homework:'作业',courseware:'老师课件',supplement:'补充资料',answer:'参考答案',other:'其他',archive:'压缩包'};
@@ -38,12 +39,13 @@ function scriptJson(value) {
   return JSON.stringify(value).replace(/</g,'\\u003c').replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029');
 }
 
-async function prepareTabletSources(materials) {
+async function prepareTabletSources(materials, expectedFiles = []) {
   const files=[];
   const materialsById={};
   const pathToFile=new Map();
   const urlToFile=new Map();
   const missing=[];
+  const expectedHashes=new Map(expectedFiles.filter(file=>!file.remote).map(file=>[path.resolve(file.path),file.sha256]));
   for (const material of materials) {
     if (!material?.id) continue;
     if (/^https?:\/\//i.test(String(material.path||''))) {
@@ -70,6 +72,12 @@ async function prepareTabletSources(materials) {
       let data;
       try {data=await fs.promises.readFile(material.path);}
       catch (error) {throw new Error('无法读取平板离线资料 '+(material.relativePath||material.name||material.id)+'：'+error.message);}
+      const expected=expectedHashes.get(resolved);
+      if (expected && crypto.createHash('sha256').update(data).digest('hex')!==expected) {
+        const error=new Error('资料内容在导出期间发生变化，请从第一阶段重新识别。');
+        error.code='SOURCES_CHANGED';
+        throw error;
+      }
       fileId='f'+String(files.length+1).padStart(4,'0');
       files.push({name:path.basename(material.path),type:sourceTypes[extension]||'application/octet-stream',
         data:data.toString('base64'),download:!['.pdf','.txt','.md','.csv','.jpg','.jpeg','.png','.webp'].includes(extension)});
@@ -88,7 +96,7 @@ function renderReviewHtml(state, outputDir, fileName = '课程复习指南.html'
   const tabletSources=tablet?options.tabletSources:null;
   if (tablet&&!tabletSources) throw new Error('平板离线版资料尚未打包。');
   const notes = names([...(state.notes||[]),...(tabletSources?.missing||[]),...topics.flatMap(t=>(t.uncertainties||[]).map(u=>t.name+' · '+u)),
-    ...questions.filter(q=>!q.countable).map(q=>q.materialId+' '+q.questionLabel+' · '+(q.damageNote||'题目待核实'))]);
+    ...questions.filter(q=>!q.countable).map(q=>q.materialId+' '+q.questionLabel+' · '+(q.exclusionReason||q.damageNote||'题目待核实'))]);
   const tabletBytes=tablet?tabletSources.files.reduce((sum,file)=>sum+Math.floor(file.data.length*3/4),0):0;
   const link = (id,label)=>'<a href="#'+esc(id)+'">'+esc(label)+'</a>';
   function source(m,location='',short=false) {
@@ -117,14 +125,18 @@ function renderReviewHtml(state, outputDir, fileName = '课程复习指南.html'
     const q = qs.get(id);
     const m = sources.get(q?.materialId);
     const title = m?.name || m?.relativePath || q?.materialId;
-    return q?link(q.id,path.basename(title,m?.extension)+' · '+q.questionLabel)+(q.countable?'':' <mark>待核实</mark>'):'';
+    return q?link(q.id,path.basename(title,m?.extension)+' · '+q.questionLabel)+
+      (!q.countable?' <mark>待核实 · 不计分</mark>':q.evidenceType==='ocr'?' <small>OCR · 半权计分</small>':''):'';
   };
   const qlinks = ids => [...new Set(ids||[])].map(question).join('<br>');
   const active = materials.filter(m=>!m.duplicateOf && m.categoryGuess!=='archive');
+  const countableExamQuestions=questions.filter(q=>q.countable && q.category==='exam');
+  const paperIdentities=new Set(countableExamQuestions.map(q=>q.paperIdentity||q.materialId));
   const stats = [
-    ['去重资料',active.length],['试卷文件',active.filter(m=>m.categoryGuess==='exam').length],
-    ['可计真题',questions.filter(q=>q.countable && q.category==='exam').length],
-    ['可计作业题',questions.filter(q=>q.countable && q.category==='homework').length],['考点',topics.length]
+    ['去重资料',active.length],['试卷文件',active.filter(m=>m.categoryGuess==='exam').length],['试卷身份',paperIdentities.size],
+    ['可计真题',countableExamQuestions.length],
+    ['可计作业题',questions.filter(q=>q.countable && q.category==='homework').length],
+    ['OCR 计分题',questions.filter(q=>q.countable && q.evidenceType==='ocr').length],['考点',topics.length]
   ];
 
   const priority = topics.map(t=>'<li>'+link('route-'+t.id,t.name)+' <small>'+esc(t.level)+'</small><div>'+rich(t.priorityReason)+'</div></li>').join('');
@@ -140,16 +152,19 @@ function renderReviewHtml(state, outputDir, fileName = '课程复习指南.html'
       steps.map(([name,text,links])=>'<div class="step"><b>'+name+'</b><div>'+rich(text)+(links?'<div>'+links+'</div>':'')+'</div></div>').join('')+
       link('answer-'+t.id,'查看解题思路')+'</article>';
   }).join('');
-  const ledger=table(['原题号','类别','原文件','题目','考点','证据'],questions.map(q=>({
-    id:q.id,cells:[esc(q.questionLabel),labels[q.category],source(sources.get(q.materialId),q.location),
+  const ledger=table(['原题号','类别','原文件','题目','考点','计分与证据'],questions.map(q=>({
+    id:q.id,cells:[esc(q.questionLabel),labels[q.category],source(sources.get(q.materialId),q.location)+
+      (q.paperHeading?'<br><small>试卷身份　'+esc(q.paperHeading)+'</small>':''),
       rich(q.summary),topics.filter(t=>[...(t.examQuestions||[]),...(t.homeworkQuestions||[])].includes(q.id)).map(t=>link('route-'+t.id,t.name)).join('、') || esc(q.topicNames?.join('、')),
-      q.countable?'已核实':'<mark>待核实</mark> '+esc(q.damageNote)]
+      (q.countable ? (q.evidenceType==='ocr'?'OCR 引文匹配 · 半权计分':'原文引文匹配 · 全权计分') :
+        '<mark>待核实 · 不计分</mark> '+esc(q.exclusionReason||q.damageNote))+
+      '<br><small>计分权重 '+questionWeight(q)+'</small>'+(q.quote?'<br><small>引文　'+rich(q.quote)+'</small>':'')]
   })),'ledger');
   const files=table(['编号','文件','类别','长度','提取记录'],materials.map(m=>({
     id:m.id,cells:[esc(m.id),source(m)+(m.sourceArchivePath?'<br>原压缩包内文件':'')+
       (!tablet&&m.path&&!/^https?:\/\//i.test(m.path)&&path.isAbsolute(path.relative(outputDir,m.path))?'<br>'+esc(m.path):''),labels[m.categoryGuess]||'其他',
       m.pageCount?esc(m.pageCount+' '+m.unit):'',m.duplicateOf?'重复副本 '+link(m.duplicateOf,m.duplicateOf):
-      esc(m.warning || (m.ocrPages?.length?'包含 OCR，待核实':'已提取'))]
+      esc([m.warning,m.ocrPages?.length?'第 '+m.ocrPages.join('、')+' 页为 OCR，清晰题可半权计分，识别仍需对照原件':''].filter(Boolean).join(' · ') || '已提取')]
   })),'files');
   const answers=topics.map(t=>{
     const r = routes[t.id]||{};
@@ -186,7 +201,7 @@ function renderReviewHtml(state, outputDir, fileName = '课程复习指南.html'
 <title>${title}</title><style>${css}</style></head><body><main>
 <header><small>课程复习 Studio　/　${esc(new Date(state.generatedAt||Date.now()).toLocaleDateString('zh-CN'))}</small>
 <h1>${title}</h1><div class="stats">${stats.map(([k,v])=>'<div><strong>'+v+'</strong>'+k+'</div>').join('')}</div>
-<p>按文件内容去重。仅统计可在原文匹配引文的题目，扫描识别需核对。样本频次不代表考试概率。</p>${tabletNotice}</header>
+<p>资料按文件内容去重。试卷频次按识别出的试卷身份统计，身份优先使用试卷标题中的年份、学期、考试类型和套卷信息，并归一化空格、标点及中文数字。缺少可靠标题时回退到文件身份。完整清晰且引文匹配的普通文字题按权重 1 计分，OCR 题按权重 0.5 计分。题量与试卷频次均使用该权重，同一试卷在同一考点取最高来源权重。缺损题保留出处并排除计分。OCR 引文匹配只检查转录文字，识别结果仍需对照原件。半权重是排序规则，样本频次不代表考试概率。</p>${tabletNotice}</header>
 <nav><a href="#rank">优先级</a><a href="#mapping">考点对照</a><a href="#practice">练习</a><a href="#questions">原题</a><a href="#sources">资料</a><a href="#notes">待核实</a><a href="#answers">答案</a></nav>
 <section id="rank"><h2>复习优先级</h2><ol>${priority}</ol></section>
 <section id="mapping"><h2>考点与课件对照表</h2>
@@ -219,7 +234,7 @@ search.oninput=level.onchange=filter;filter();
 }
 
 async function renderTabletHtml(state, outputDir, fileName = '课程复习指南-平板离线版.html') {
-  const tabletSources=await prepareTabletSources(state.materials||[]);
+  const tabletSources=await prepareTabletSources(state.materials||[],state.sourceSnapshot?.files);
   return renderReviewHtml(state,outputDir,fileName,{tablet:true,tabletSources});
 }
 

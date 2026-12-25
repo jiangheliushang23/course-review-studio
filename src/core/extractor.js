@@ -52,23 +52,33 @@ function isSupported(filePath) {
   return SUPPORTED.has(path.extname(filePath).toLowerCase());
 }
 
-function walkFiles(root) {
+function walkFiles(root, { excludePaths = [], onError } = {}) {
   const output = [];
+  const excluded = excludePaths.map(dir => path.resolve(dir)).filter(dir => {
+    const relative = path.relative(root, dir);
+    return relative && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
+  });
   function visit(current) {
-    const stat = fs.lstatSync(current);
-    if (stat.isSymbolicLink()) return;
-    if (stat.isDirectory()) {
-      if (current !== root && GENERATED_DIRS.has(path.basename(current))) return;
-      for (const entry of fs.readdirSync(current)) visit(path.join(current, entry));
-      return;
+    try {
+      const stat = fs.lstatSync(current);
+      if (stat.isSymbolicLink()) return;
+      if (stat.isDirectory()) {
+        if (current !== root && (GENERATED_DIRS.has(path.basename(current).toLowerCase()) ||
+          excluded.some(dir => path.relative(dir, current) === ''))) return;
+        for (const entry of fs.readdirSync(current)) visit(path.join(current, entry));
+        return;
+      }
+      if (stat.isFile() && isSupported(current)) output.push(current);
+    } catch (error) {
+      if (!onError) throw error;
+      onError(error, current);
     }
-    if (isSupported(current)) output.push(current);
   }
   visit(root);
   return output.sort((a, b) => a.localeCompare(b));
 }
 
-function normalizeInputs(inputPaths) {
+function normalizeInputs(inputPaths, options = {}) {
   const files = [];
   for (const input of inputPaths || []) {
     if (!input) continue;
@@ -76,11 +86,16 @@ function normalizeInputs(inputPaths) {
       files.push(String(input));
       continue;
     }
-    if (!fs.existsSync(input)) throw new Error('资料不存在，请移除或重新选择 ' + input);
-    const stat = fs.statSync(input);
-    if (stat.isDirectory()) files.push(...walkFiles(input));
-    else if (isSupported(input)) files.push(input);
-    else throw new Error('暂不支持此格式 ' + input);
+    try {
+      const stat = fs.statSync(input);
+      if (stat.isDirectory()) files.push(...walkFiles(input, options));
+      else if (stat.isFile() && isSupported(input)) files.push(input);
+      else throw new Error('暂不支持此格式 ' + input);
+    } catch (error) {
+      if (options.onError) options.onError(error, input);
+      else if (error.code === 'ENOENT') throw new Error('资料不存在，请移除或重新选择 ' + input);
+      else throw error;
+    }
   }
   const unique = [...new Set(files)];
   if (unique.length > 300) throw new Error('一次最多导入 300 个文件，请分组选择资料。');
@@ -414,8 +429,8 @@ async function extractOne(filePath, root, tempRoot) {
   return base;
 }
 
-async function extractMaterials(inputPaths, onProgress) {
-  const files = normalizeInputs(inputPaths);
+async function extractMaterials(inputPaths, onProgress, options = {}) {
+  const files = normalizeInputs(inputPaths, options);
   const localInputs = (inputPaths || []).filter((input) => !/^https?:\/\//i.test(String(input)) && fs.existsSync(input));
   const firstLocal = localInputs[0];
   const root = localInputs.length === 1 && fs.statSync(firstLocal).isDirectory()

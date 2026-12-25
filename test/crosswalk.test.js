@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { saveProfile } = require('../src/core/profiles');
 const { loadState, runStage } = require('../src/core/pipeline');
 const { fingerprint } = require('../src/core/checkpoints');
@@ -17,12 +18,16 @@ async function fixture(t) {
   t.after(()=>root.remove());
   const outputDir=path.join(root.path,'output');
   const sourcePaths=[path.join(root.path,'input')];
+  fs.mkdirSync(sourcePaths[0]);
   const app={getPath:()=>path.join(root.path,'settings')};
   const profile=await saveProfile(app,null,{name:'测试服务',baseUrl:BASE_URL,models:[MODEL]});
   const materials=QUOTES.map((quote,i)=>{
     const relativePath=['甲材料.md','老师课件.md'][i];
-    return {id:'m000'+(i+1),relativePath,path:path.join(sourcePaths[0],relativePath),extension:'.md',sha256:'fixture'+i,
-      categoryGuess:i===0?'other':'courseware',text:quote+('补充文字'+i).repeat(2000)};
+    const text=quote+('补充文字'+i).repeat(2000);
+    fs.writeFileSync(path.join(sourcePaths[0],relativePath),text);
+    return {id:'m000'+(i+1),relativePath,path:path.join(sourcePaths[0],relativePath),extension:'.md',
+      sha256:crypto.createHash('sha256').update(text).digest('hex'),size:Buffer.byteLength(text),
+      categoryGuess:i===0?'other':'courseware',text};
   });
   const inventoryTopics=Array.from({length:103},(_,i)=>({id:'t'+String(i+1).padStart(3,'0'),name:'考点'+(i+1)}));
   const state={version:2,sourcePaths,outputDir,courseName:'复习测试',categories:{},materials,questions:[],topics:[],
