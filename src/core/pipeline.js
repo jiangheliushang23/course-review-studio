@@ -37,6 +37,8 @@ function requestErrorSummary(error) {
 function requestFailureLabel(error) {
   if (error?.code === 'CONTEXT_LIMIT') return '可能超过上下文限制';
   if (error?.code === 'EFFORT_REJECTED') return '思考参数被服务拒绝';
+  if (error?.code === 'UPSTREAM_TIMEOUT') return '服务端或网络超时';
+  if (error?.code === 'REQUEST_TIMEOUT') return '本地请求超时';
   if (error?.status) return `HTTP ${error.status}`;
   return error?.code || '请求失败';
 }

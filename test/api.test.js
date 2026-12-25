@@ -71,6 +71,22 @@ test('keeps non-streaming mode available and accepts gateways that return JSON',
   }finally{global.fetch=originalFetch;}
 });
 
+test('turns a generic transport TimeoutError into a useful upstream timeout diagnostic', async () => {
+  const originalFetch=global.fetch;
+  global.fetch=async()=>{throw new DOMException('The operation was aborted due to timeout','TimeoutError');};
+  try {
+    await assert.rejects(
+      chatCompletion({baseUrl:'https://example.test/v1',model:'gpt-6.2-sol',messages:[],effort:'medium',thinking:{levels:['medium'],format:'effort'}}),
+      error=>{
+        assert.equal(error.code,'UPSTREAM_TIMEOUT');
+        assert.equal(error.phase,'headers');
+        assert.match(error.message,/服务端或代理/);
+        return true;
+      },
+    );
+  } finally { global.fetch=originalFetch; }
+});
+
 test('surfaces structured HTTP errors and identifies context-limit failures', async () => {
   const originalFetch=global.fetch;
   global.fetch=async()=>new Response(JSON.stringify({error:{message:'maximum context length exceeded',code:'context_length_exceeded'}}),{

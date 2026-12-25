@@ -305,6 +305,19 @@ async function parseStream(response, guard=null, onProgress, startedAt=Date.now(
   return {text,usage,raw:null};
 }
 
+function normalizeTimeoutError(error,guard) {
+  if(error?.name!=='TimeoutError'||guard.signal.aborted)return error;
+  const phase=guard.phase;
+  const timeoutMs=phase==='headers'?guard.policy.headersMs:guard.policy.idleMs;
+  const phaseLabel=phase==='headers'?'响应头':'流式数据';
+  const normalized=new Error(`模型服务或网络在等待${phaseLabel}时返回超时，应用等待上限为 ${Math.round(timeoutMs/1000)} 秒。请检查服务端或代理的超时限制。`);
+  normalized.name='TimeoutError';
+  normalized.code='UPSTREAM_TIMEOUT';
+  normalized.phase=phase;
+  normalized.timeoutMs=timeoutMs;
+  return normalized;
+}
+
 async function chatCompletion({ baseUrl, apiKey, model, messages, temperature, maxTokens, signal, thinking, effort='default', stream=true, requestChars=0, onProgress }) {
   if (!baseUrl) throw new Error('请填写 Base URL。');
   if (!model) throw new Error('请先选择模型。');
@@ -331,7 +344,7 @@ async function chatCompletion({ baseUrl, apiKey, model, messages, temperature, m
     return completionResult(body,response);
   }catch(error){
     if(guard.signal.aborted)throw guard.signal.reason||error;
-    throw error;
+    throw normalizeTimeoutError(error,guard);
   }finally{
     guard.dispose();
   }

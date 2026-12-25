@@ -3,13 +3,15 @@ const assert=require('node:assert/strict');
 const {createRequestGuard,timeoutPolicy}=require('../src/core/request-timeout');
 const {parseStream}=require('../src/core/llm');
 
-test('uses a longer first-response and total window for high reasoning effort',()=>{
+test('uses a longer first-response and total window for medium and high reasoning effort',()=>{
   assert.deepEqual(timeoutPolicy('default'),{headersMs:180_000,idleMs:120_000,totalMs:900_000});
+  assert.deepEqual(timeoutPolicy('medium'),{headersMs:600_000,idleMs:120_000,totalMs:1_800_000});
   assert.deepEqual(timeoutPolicy('high'),{headersMs:600_000,idleMs:120_000,totalMs:1_800_000});
 });
 
 test('expands the timeout budget for larger request batches',()=>{
   assert.deepEqual(timeoutPolicy('default',{requestChars:8_001}),{headersMs:240_000,idleMs:150_000,totalMs:1_020_000});
+  assert.deepEqual(timeoutPolicy('medium',{requestChars:8_001}),{headersMs:660_000,idleMs:150_000,totalMs:1_920_000});
   assert.deepEqual(timeoutPolicy('high',{requestChars:16_001}),{headersMs:720_000,idleMs:180_000,totalMs:2_040_000});
 });
 

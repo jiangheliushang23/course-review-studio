@@ -1,4 +1,4 @@
-const EXTENDED_EFFORTS = new Set(['high', 'xhigh', 'max']);
+const EXTENDED_EFFORTS = new Set(['medium', 'high', 'xhigh', 'max']);
 
 function timeoutPolicy(effort='default', {requestChars=0}={}) {
   const extended = EXTENDED_EFFORTS.has(effort);
@@ -62,6 +62,7 @@ function createRequestGuard({effort='default', signal, policy, requestChars=0}={
   return {
     signal: controller.signal,
     policy:activePolicy,
+    get phase() { return phase; },
     onResponse() {
       if (!controller.signal.aborted) armPhase('idle', activePolicy.idleMs);
     },
